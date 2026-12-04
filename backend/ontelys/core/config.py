@@ -30,12 +30,9 @@ class Settings(BaseSettings):
     assistant_rate_limit_per_minute: int = 20
 
     # Assistant / LLM provider
-    llm_provider: str = "deterministic"  # deterministic | anthropic | openai
-    anthropic_api_key: SecretStr | None = None
-    anthropic_model: str = "claude-sonnet-5-5"
-    openai_api_key: SecretStr | None = None
-    openai_base_url: str = "https://api.openai.com/v1"
-    openai_model: str = "gpt-4o-mini"
+    llm_provider: str = "deterministic"  # deterministic | anthropic
+    anthropic_api_key: SecretStr | None = None  # or any credential the Anthropic SDK resolves itself
+    anthropic_model: str = "claude-opus-5-5"
 
     # Scheduler (in-process). Disabled by default; on free tiers use an external cron instead.
     scheduler_enabled: bool = False

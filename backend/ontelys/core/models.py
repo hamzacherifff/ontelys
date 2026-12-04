@@ -254,8 +254,8 @@ class QualityResult(Base):
     __tablename__ = "quality_results"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("pipeline_runs.id"), index=True)
-    check: Mapped[str] = mapped_column(String(64))
-    column: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    check_name: Mapped[str] = mapped_column(String(64))
+    column_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
     passed: Mapped[bool] = mapped_column(Boolean)
     severity: Mapped[str] = mapped_column(String(8))  # error | warn
     observed: Mapped[float | None] = mapped_column(Float, nullable=True)

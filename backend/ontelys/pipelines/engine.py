@@ -298,7 +298,7 @@ def run_pipeline(name: str, trigger: str = "manual", force: bool = False) -> dic
         for k, v in counters.items():
             setattr(run, k, v)
         for q in quality:
-            s.add(QualityResult(run_id=run_id, check=q["check"], column=q["column"], passed=_passes(q),
+            s.add(QualityResult(run_id=run_id, check_name=q["check"], column_name=q["column"], passed=_passes(q),
                                 severity=q["severity"], observed=q["observed"], threshold=q["threshold"],
                                 detail=q.get("op", "<=")))
         for r in rejected_samples:
