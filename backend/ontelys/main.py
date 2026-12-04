@@ -22,19 +22,34 @@ log = logging.getLogger("ontelys")
 
 def create_app() -> FastAPI:
     s = get_settings()
-    app = FastAPI(title="ONTELYS API", version=__version__,
-                  description="Decision intelligence platform (synthetic supply-chain demo).",
-                  docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
-    app.add_middleware(CORSMiddleware, allow_origins=s.cors_origins, allow_credentials=False,
-                       allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+    app = FastAPI(
+        title="ONTELYS API",
+        version=__version__,
+        description="Decision intelligence platform (synthetic supply-chain demo).",
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+        redoc_url=None,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=s.cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         rid = uuid.uuid4().hex[:12]
-        if request.url.path.startswith("/api/") and not request.url.path.startswith("/api/health"):
-            if not limiter.check("global:" + client_key(request), get_settings().rate_limit_per_minute):
-                return JSONResponse({"detail": "rate limit exceeded"}, status_code=429,
-                                    headers={"Retry-After": "60", "X-Request-ID": rid})
+        limited = request.url.path.startswith("/api/") and not request.url.path.startswith("/api/health")
+        if limited and not limiter.check(
+            "global:" + client_key(request), get_settings().rate_limit_per_minute
+        ):
+            return JSONResponse(
+                {"detail": "rate limit exceeded"},
+                status_code=429,
+                headers={"Retry-After": "60", "X-Request-ID": rid},
+            )
         t0 = time.perf_counter()
         response = await call_next(request)
         response.headers["X-Request-ID"] = rid
@@ -70,7 +85,9 @@ def create_app() -> FastAPI:
         try:
             checks["database"] = scalar("SELECT 1") == 1
             checks["data_loaded"] = (scalar("SELECT COUNT(*) FROM demand_daily") or 0) > 0
-            checks["models_trained"] = (scalar("SELECT COUNT(*) FROM model_versions WHERE is_active") or 0) >= 3
+            checks["models_trained"] = (
+                scalar("SELECT COUNT(*) FROM model_versions WHERE is_active") or 0
+            ) >= 3
         except Exception:  # noqa: BLE001
             checks["database"] = False
         ok = all(checks.values())

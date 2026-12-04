@@ -76,16 +76,32 @@ def inventory_features() -> pd.DataFrame:
     dem["wk"] = (dem["date"] + pd.to_timedelta((7 - dem["date"].dt.dayofweek) % 7, unit="D")).dt.normalize()
     dem.loc[dem["date"].dt.dayofweek == 0, "wk"] = dem["date"]
     wd = dem.groupby(["warehouse_id", "product_id", "wk"])["units"].sum().rename("demand").reset_index()
-    rec = q("SELECT destination_id AS warehouse_id, product_id, actual_arrival, quantity FROM shipments "
-            "WHERE status = 'delivered'")
+    rec = q(
+        "SELECT destination_id AS warehouse_id, product_id, actual_arrival, quantity FROM shipments "
+        "WHERE status = 'delivered'"
+    )
     rec["actual_arrival"] = pd.to_datetime(rec["actual_arrival"])
-    rec["wk"] = (rec["actual_arrival"] + pd.to_timedelta((7 - rec["actual_arrival"].dt.dayofweek) % 7, unit="D"))
+    rec["wk"] = rec["actual_arrival"] + pd.to_timedelta(
+        (7 - rec["actual_arrival"].dt.dayofweek) % 7, unit="D"
+    )
     rec.loc[rec["actual_arrival"].dt.dayofweek == 0, "wk"] = rec["actual_arrival"]
     wr = rec.groupby(["warehouse_id", "product_id", "wk"])["quantity"].sum().rename("received").reset_index()
-    f = (snap.merge(wd, left_on=["warehouse_id", "product_id", "date"], right_on=["warehouse_id", "product_id", "wk"],
-                    how="left").drop(columns="wk")
-         .merge(wr, left_on=["warehouse_id", "product_id", "date"], right_on=["warehouse_id", "product_id", "wk"],
-                how="left").drop(columns="wk"))
+    f = (
+        snap.merge(
+            wd,
+            left_on=["warehouse_id", "product_id", "date"],
+            right_on=["warehouse_id", "product_id", "wk"],
+            how="left",
+        )
+        .drop(columns="wk")
+        .merge(
+            wr,
+            left_on=["warehouse_id", "product_id", "date"],
+            right_on=["warehouse_id", "product_id", "wk"],
+            how="left",
+        )
+        .drop(columns="wk")
+    )
     f[["demand", "received"]] = f[["demand", "received"]].fillna(0)
     scale = f.groupby(["warehouse_id", "product_id"])["demand"].transform("median").clip(lower=5)
     # Served demand cannot exceed available stock, so the residual is bounded below by stockouts.
@@ -100,11 +116,21 @@ def inventory_features() -> pd.DataFrame:
 
 
 def supplier_features() -> pd.DataFrame:
-    s = q("SELECT origin_id AS supplier_id, actual_arrival, delay_days FROM shipments WHERE status = 'delivered'")
+    s = q(
+        "SELECT origin_id AS supplier_id, actual_arrival, delay_days FROM shipments WHERE status = 'delivered'"
+    )
     s["month"] = pd.to_datetime(s["actual_arrival"]).dt.to_period("M").dt.to_timestamp()
     s["late"] = (s["delay_days"] > 1).astype(float)
-    m = s.groupby(["supplier_id", "month"]).agg(late_rate=("late", "mean"), mean_delay=("delay_days", "mean"),
-                                                 delay_std=("delay_days", "std"), n=("late", "size")).reset_index()
+    m = (
+        s.groupby(["supplier_id", "month"])
+        .agg(
+            late_rate=("late", "mean"),
+            mean_delay=("delay_days", "mean"),
+            delay_std=("delay_days", "std"),
+            n=("late", "size"),
+        )
+        .reset_index()
+    )
     m = m[m["n"] >= 5].fillna({"delay_std": 0})
     for c in ("late_rate", "mean_delay", "delay_std"):
         m[f"{c}_rel"] = m[c] - m.groupby("supplier_id")[c].transform("median")
@@ -122,9 +148,14 @@ def _eval(flags: np.ndarray, truth: np.ndarray, score: np.ndarray) -> dict[str, 
     tp = int((flags & truth).sum())
     k = int(truth.sum())
     top_k = np.argsort(-score)[:k] if k else np.array([], dtype=int)
-    return {"flagged": int(flags.sum()), "true_anomalies": k, "tp": tp,
-            "precision": tp / max(int(flags.sum()), 1), "recall": tp / max(k, 1),
-            "precision_at_k": float(truth[top_k].mean()) if k else float("nan")}
+    return {
+        "flagged": int(flags.sum()),
+        "true_anomalies": k,
+        "tp": tp,
+        "precision": tp / max(int(flags.sum()), 1),
+        "recall": tp / max(k, 1),
+        "precision_at_k": float(truth[top_k].mean()) if k else float("nan"),
+    }
 
 
 def _truth(name: str) -> list[dict] | None:
@@ -148,7 +179,9 @@ def train() -> dict[str, Any]:
     gt = _truth("cost_anomalies.json")
     if gt is not None:
         keys = {(r["warehouse_id"], r["date"]) for r in gt}
-        truth = np.array([(w, d.date().isoformat()) in keys for w, d in zip(cf["warehouse_id"], cf["date"], strict=True)])
+        truth = np.array(
+            [(w, d.date().isoformat()) in keys for w, d in zip(cf["warehouse_id"], cf["date"], strict=True)]
+        )
         metrics["cost"] = _eval(f_c, truth, s_c)
         z = np.abs(cf[cats].fillna(0).apply(_robust_z)).max(axis=1).to_numpy()
         thr = np.quantile(z, 1 - CONTAMINATION["cost"])
@@ -156,10 +189,19 @@ def train() -> dict[str, Any]:
     for i in np.nonzero(f_c)[0]:
         row = cf.iloc[i]
         top = max(cats, key=lambda c: abs(row[c]) if pd.notna(row[c]) else -1)
-        records.append(AnomalyRecord(detector="cost", entity_id=row["warehouse_id"], date=row["date"].date(),
-                                     score=float(s_c[i]), detail={"driver": top, "log_ratio_vs_trailing_median":
-                                                                  round(float(row[top]), 3),
-                                                                  "ratios": {c: None if pd.isna(row[c]) else round(float(row[c]), 3) for c in cats}}))
+        records.append(
+            AnomalyRecord(
+                detector="cost",
+                entity_id=row["warehouse_id"],
+                date=row["date"].date(),
+                score=float(s_c[i]),
+                detail={
+                    "driver": top,
+                    "log_ratio_vs_trailing_median": round(float(row[top]), 3),
+                    "ratios": {c: None if pd.isna(row[c]) else round(float(row[c]), 3) for c in cats},
+                },
+            )
+        )
 
     # ---- inventory
     inv = inventory_features()
@@ -177,14 +219,26 @@ def train() -> dict[str, Any]:
         metrics["inventory"] = _eval(f_i, truth_tol, s_i)
         metrics["inventory"]["recall_injected_week"] = float((f_i & truth).sum() / max(truth.sum(), 1))
         z = np.abs(_robust_z(inv["balance_residual"])).to_numpy()
-        baselines["inventory_robust_z"] = _eval(z >= np.quantile(z, 1 - CONTAMINATION["inventory"]), truth_tol, z)
+        baselines["inventory_robust_z"] = _eval(
+            z >= np.quantile(z, 1 - CONTAMINATION["inventory"]), truth_tol, z
+        )
     for i in np.nonzero(f_i)[0]:
         row = inv.iloc[i]
-        records.append(AnomalyRecord(detector="inventory", entity_id=f"{row['warehouse_id']}|{row['product_id']}",
-                                     date=row["date"].date(), score=float(s_i[i]),
-                                     detail={"on_hand": float(row["on_hand"]), "previous": float(row["prev"]),
-                                             "received": float(row["received"]), "demand": float(row["demand"]),
-                                             "balance_residual_weeks_of_demand": round(float(row["balance_residual"]), 2)}))
+        records.append(
+            AnomalyRecord(
+                detector="inventory",
+                entity_id=f"{row['warehouse_id']}|{row['product_id']}",
+                date=row["date"].date(),
+                score=float(s_i[i]),
+                detail={
+                    "on_hand": float(row["on_hand"]),
+                    "previous": float(row["prev"]),
+                    "received": float(row["received"]),
+                    "demand": float(row["demand"]),
+                    "balance_residual_weeks_of_demand": round(float(row["balance_residual"]), 2),
+                },
+            )
+        )
 
     # ---- suppliers (no ground truth labels: reported, not scored)
     sf = supplier_features()
@@ -193,18 +247,36 @@ def train() -> dict[str, Any]:
     models["supplier"] = m_s
     for i in np.nonzero(f_s)[0]:
         row = sf.iloc[i]
-        records.append(AnomalyRecord(detector="supplier", entity_id=row["supplier_id"], date=row["month"].date(),
-                                     score=float(s_s[i]), detail={"late_rate": round(float(row["late_rate"]), 3),
-                                                                  "mean_delay": round(float(row["mean_delay"]), 2),
-                                                                  "shipments": int(row["n"])}))
-    mv_id = register("anomaly", "IsolationForest x3 (cost, inventory, supplier)", models,
-                     params={"n_estimators": 300, "contamination": CONTAMINATION, "seed": SEED},
-                     features=[*cats, "max_abs_ratio", "balance_residual", "next_residual", *feats], metrics=metrics, baselines=baselines,
-                     data_window={"cost_rows": len(cf), "inventory_rows": len(inv), "supplier_months": len(sf)},
-                     data_fp=fingerprint(cf[["warehouse_id", *cats]].fillna(0)), seconds=time.perf_counter() - t0,
-                     diagnostics={"evaluation_note": "Scored against generator-injected anomalies (synthetic ground "
-                                  "truth, never used for fitting). Inventory hits accept the injected week or the "
-                                  "following week, since a corrupted snapshot also breaks the next balance."})
+        records.append(
+            AnomalyRecord(
+                detector="supplier",
+                entity_id=row["supplier_id"],
+                date=row["month"].date(),
+                score=float(s_s[i]),
+                detail={
+                    "late_rate": round(float(row["late_rate"]), 3),
+                    "mean_delay": round(float(row["mean_delay"]), 2),
+                    "shipments": int(row["n"]),
+                },
+            )
+        )
+    mv_id = register(
+        "anomaly",
+        "IsolationForest x3 (cost, inventory, supplier)",
+        models,
+        params={"n_estimators": 300, "contamination": CONTAMINATION, "seed": SEED},
+        features=[*cats, "max_abs_ratio", "balance_residual", "next_residual", *feats],
+        metrics=metrics,
+        baselines=baselines,
+        data_window={"cost_rows": len(cf), "inventory_rows": len(inv), "supplier_months": len(sf)},
+        data_fp=fingerprint(cf[["warehouse_id", *cats]].fillna(0)),
+        seconds=time.perf_counter() - t0,
+        diagnostics={
+            "evaluation_note": "Scored against generator-injected anomalies (synthetic ground "
+            "truth, never used for fitting). Inventory hits accept the injected week or the "
+            "following week, since a corrupted snapshot also breaks the next balance."
+        },
+    )
     for r in records:
         r.model_version_id = mv_id
     with session_scope() as s:

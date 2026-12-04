@@ -36,7 +36,9 @@ def _resolve(location: str) -> Path:
     return p if p.is_absolute() else get_settings().data_dir / p
 
 
-def _apply_watermark(df: pl.DataFrame, column: str | None, since: str | None) -> tuple[pl.DataFrame, str | None]:
+def _apply_watermark(
+    df: pl.DataFrame, column: str | None, since: str | None
+) -> tuple[pl.DataFrame, str | None]:
     if not column or column not in df.columns or df.is_empty():
         return df, None
     col = pl.col(column).cast(pl.Utf8)
@@ -78,8 +80,10 @@ def _records_to_frame(records: list[dict]) -> pl.DataFrame:
     if not records:
         return pl.DataFrame()
     cols = list(dict.fromkeys(k for r in records for k in r))
-    return pl.DataFrame({c: [None if r.get(c) is None else str(r.get(c)) for r in records] for c in cols},
-                        schema={c: pl.Utf8 for c in cols})
+    return pl.DataFrame(
+        {c: [None if r.get(c) is None else str(r.get(c)) for r in records] for c in cols},
+        schema={c: pl.Utf8 for c in cols},
+    )
 
 
 class RestConnector:
@@ -92,8 +96,9 @@ class RestConnector:
     MAX_PAGES = 50
     MAX_BYTES = 5_000_000
 
-    def __init__(self, location: str, watermark_column: str | None = None,
-                 transport: httpx.BaseTransport | None = None):
+    def __init__(
+        self, location: str, watermark_column: str | None = None, transport: httpx.BaseTransport | None = None
+    ):
         self.location, self.watermark_column, self.transport = location, watermark_column, transport
 
     def _get(self, client: httpx.Client, page: int, since: str | None) -> dict:
@@ -110,7 +115,7 @@ class RestConnector:
     def extract(self, since: str | None = None) -> Extract:
         items: list[dict] = []
         with httpx.Client(timeout=10.0, transport=self.transport) as client:
-            page = 1
+            page: int | None = 1
             while page and page <= self.MAX_PAGES:
                 body = self._get(client, page, since)
                 items.extend(body.get("items", []))
@@ -144,8 +149,10 @@ class SqlConnector:
             cols = list(res.keys())
             rows = res.fetchall()
         engine.dispose()
-        df = pl.DataFrame({c: [None if r[i] is None else str(r[i]) for r in rows] for i, c in enumerate(cols)},
-                          schema={c: pl.Utf8 for c in cols})
+        df = pl.DataFrame(
+            {c: [None if r[i] is None else str(r[i]) for r in rows] for i, c in enumerate(cols)},
+            schema={c: pl.Utf8 for c in cols},
+        )
         h = hashlib.sha256()
         for r in rows[:: max(1, len(rows) // 2000)]:
             h.update(repr(r).encode())

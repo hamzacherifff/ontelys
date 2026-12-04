@@ -87,7 +87,7 @@ def simulate(params: SimulationParams, st: PlanningState | None = None) -> dict[
     # demand: Gamma-Poisson. k from forecast CV (sd/mu), bounded for stability
     mu = np.maximum(st.daily_mu, 1e-6)
     cv = np.clip(st.daily_sd / mu / np.sqrt(7), 0.05, 1.0)  # weekly-level relative uncertainty
-    k = 1 / cv ** 2
+    k = 1 / cv**2
     G = rng.gamma(k[None], 1 / k[None], size=(N, W, P))
     U_dem = rng.random((N, H, W, P))  # uniforms -> Poisson via inverse transform for CRN stability
     demand = _poisson_inv(mu[None, None] * G[:, None], U_dem)  # (N, H, W, P)
@@ -131,7 +131,7 @@ def simulate(params: SimulationParams, st: PlanningState | None = None) -> dict[
 
     inv = np.repeat(st.on_hand[None], N, axis=0).astype(float)
     pipeline_pos = np.zeros((N, W, P))  # units on order not yet arrived (new orders only)
-    for idx, r in enumerate(inb.itertuples(index=False)):
+    for r in inb.itertuples(index=False):
         if not r.cancelled and r.destination_id in wi and r.product_id in pj:
             pipeline_pos[:, wi[r.destination_id], pj[r.product_id]] += r.quantity
     future = np.zeros((N, H + 1, W, P))  # bucket H = arrives after the horizon
@@ -152,7 +152,7 @@ def simulate(params: SimulationParams, st: PlanningState | None = None) -> dict[
         s_ = np.minimum(can, dem)
         served += s_
         lost += dem - s_
-        stockout_days += (dem > s_)
+        stockout_days += dem > s_
         inv -= s_
         holding += (inv * st.holding[None, :, None]).sum(axis=(1, 2))
         # replenishment decisions
@@ -174,8 +174,11 @@ def simulate(params: SimulationParams, st: PlanningState | None = None) -> dict[
             # freight accrues when goods arrive inside the horizon (charging at order time would
             # penalise ordering for deliveries whose benefit falls outside the horizon)
             inside = arr_day[n_idx, w_idx, p_idx] < H
-            np.add.at(freight_cost, n_idx[inside],
-                      qty[inside] * freight[w_idx[inside], p_idx[inside]] * sc.transport_cost_multiplier)
+            np.add.at(
+                freight_cost,
+                n_idx[inside],
+                qty[inside] * freight[w_idx[inside], p_idx[inside]] * sc.transport_cost_multiplier,
+            )
 
     margin = (st.price - st.unit_cost)[None, None]
     pen = margin + GOODWILL_FRACTION * st.price[None, None]
@@ -191,20 +194,42 @@ def simulate(params: SimulationParams, st: PlanningState | None = None) -> dict[
     for i in range(W):
         for j in range(P):
             if p_stockout[i, j] >= 0.2:
-                affected.append({"warehouse_id": st.w_ids[i], "product_id": st.p_ids[j],
-                                 "p_stockout": round(float(p_stockout[i, j]), 3),
-                                 "expected_lost_units": round(float(lost[:, i, j].mean()), 1),
-                                 "expected_lost_revenue": round(float(exp_lost_rev[i, j]), 2),
-                                 "expected_stockout_days": round(float(stockout_days[:, i, j].mean()), 1)})
+                affected.append(
+                    {
+                        "warehouse_id": st.w_ids[i],
+                        "product_id": st.p_ids[j],
+                        "p_stockout": round(float(p_stockout[i, j]), 3),
+                        "expected_lost_units": round(float(lost[:, i, j].mean()), 1),
+                        "expected_lost_revenue": round(float(exp_lost_rev[i, j]), 2),
+                        "expected_stockout_days": round(float(stockout_days[:, i, j].mean()), 1),
+                    }
+                )
     affected.sort(key=lambda a: -a["expected_lost_revenue"])
-    by_wh = [{"warehouse_id": st.w_ids[i], "expected_lost_revenue": round(float(exp_lost_rev[i].sum()), 2),
-              "fill_rate": round(float(1 - lost[:, i].sum() / max(demand[:, :, i].sum(), 1)), 4)} for i in range(W)]
+    by_wh = [
+        {
+            "warehouse_id": st.w_ids[i],
+            "expected_lost_revenue": round(float(exp_lost_rev[i].sum()), 2),
+            "fill_rate": round(float(1 - lost[:, i].sum() / max(demand[:, :, i].sum(), 1)), 4),
+        }
+        for i in range(W)
+    ]
     return {
-        "scenario": sc.model_dump(), "scenario_notes": st.notes, "n_runs": N, "horizon_days": H,
-        "seed": params.seed, "dual_sourcing": params.dual_sourcing,
-        "metrics": {"total_cost": _dist(total_cost), "lost_revenue": _dist(lost_revenue), "fill_rate": _dist(fill),
-                    "holding_cost": _dist(holding), "freight_cost": _dist(freight_cost)},
-        "histogram": _hist(total_cost), "affected": affected[:40], "by_warehouse": by_wh,
+        "scenario": sc.model_dump(),
+        "scenario_notes": st.notes,
+        "n_runs": N,
+        "horizon_days": H,
+        "seed": params.seed,
+        "dual_sourcing": params.dual_sourcing,
+        "metrics": {
+            "total_cost": _dist(total_cost),
+            "lost_revenue": _dist(lost_revenue),
+            "fill_rate": _dist(fill),
+            "holding_cost": _dist(holding),
+            "freight_cost": _dist(freight_cost),
+        },
+        "histogram": _hist(total_cost),
+        "affected": affected[:40],
+        "by_warehouse": by_wh,
         "_samples": {"total_cost": total_cost, "lost_revenue": lost_revenue, "fill": fill},
     }
 
@@ -240,8 +265,14 @@ def _dist(x: np.ndarray) -> dict[str, float]:
     n = len(x)
     m, sd = float(np.mean(x)), float(np.std(x, ddof=1))
     half = 1.96 * sd / np.sqrt(n)
-    return {"mean": m, "std": sd, "p5": float(np.percentile(x, 5)), "p50": float(np.percentile(x, 50)),
-            "p95": float(np.percentile(x, 95)), "mean_ci95": [float(m - half), float(m + half)]}
+    return {
+        "mean": m,
+        "std": sd,
+        "p5": float(np.percentile(x, 5)),
+        "p50": float(np.percentile(x, 50)),
+        "p95": float(np.percentile(x, 95)),
+        "mean_ci95": [float(m - half), float(m + half)],
+    }
 
 
 def _hist(x: np.ndarray, bins: int = 30) -> dict[str, list[float]]:
@@ -260,22 +291,29 @@ def compare(params: SimulationParams, mitigate: bool = True) -> dict[str, Any]:
     scen = simulate(params)
     out: dict[str, Any] = {"baseline": _public(base), "scenario": _public(scen)}
     d = scen["_samples"]["total_cost"] - base["_samples"]["total_cost"]
-    out["impact"] = {"delta_total_cost": _dist(d),
-                     "delta_lost_revenue": _dist(scen["_samples"]["lost_revenue"] - base["_samples"]["lost_revenue"]),
-                     "interpretation": "Paired difference (common random numbers). mean_ci95 is the Monte Carlo "
-                                       "confidence interval of the expected impact; p5-p95 is the spread of "
-                                       "plausible outcomes under the model's assumptions."}
+    out["impact"] = {
+        "delta_total_cost": _dist(d),
+        "delta_lost_revenue": _dist(scen["_samples"]["lost_revenue"] - base["_samples"]["lost_revenue"]),
+        "interpretation": "Paired difference (common random numbers). mean_ci95 is the Monte Carlo "
+        "confidence interval of the expected impact; p5-p95 is the spread of "
+        "plausible outcomes under the model's assumptions.",
+    }
     if mitigate:
-        plan = solve_redistribution(RedistributionParams(horizon_days=min(params.horizon_days, 21),
-                                                         scenario=params.scenario))
+        plan = solve_redistribution(
+            RedistributionParams(horizon_days=min(params.horizon_days, 21), scenario=params.scenario)
+        )
         transfers = plan.get("transfers", []) if plan["status"] == "OPTIMAL" else []
         mit = simulate(params.model_copy(update={"transfers": transfers}))
         dm = mit["_samples"]["total_cost"] - scen["_samples"]["total_cost"]
         out["mitigated"] = _public(mit)
-        out["mitigation"] = {"plan_status": plan["status"], "n_transfers": len(transfers),
-                             "transfer_cost": plan.get("optimized", {}).get("transfer_cost", 0.0),
-                             "transfers": transfers, "delta_vs_unmitigated": _dist(dm),
-                             "probability_mitigation_helps": float((dm < 0).mean())}
+        out["mitigation"] = {
+            "plan_status": plan["status"],
+            "n_transfers": len(transfers),
+            "transfer_cost": plan.get("optimized", {}).get("transfer_cost", 0.0),
+            "transfers": transfers,
+            "delta_vs_unmitigated": _dist(dm),
+            "probability_mitigation_helps": float((dm < 0).mean()),
+        }
     out["recommendations"] = _recommend(params.scenario, out)
     out["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
     return out
@@ -292,27 +330,52 @@ def _recommend(sc: Scenario, out: dict) -> list[dict[str, Any]]:
     if "mitigation" in out and out["mitigation"]["n_transfers"]:
         m = out["mitigation"]
         saved = -m["delta_vs_unmitigated"]["mean"]
-        recs.append({"action": "rebalance_inventory", "priority": "high" if saved > 0 else "low",
-                     "text": f"Execute {m['n_transfers']} inventory transfers (cost {m['transfer_cost']:,.0f}); "
-                             f"expected net cost change {-saved:+,.0f} "
-                             f"(95% CI {m['delta_vs_unmitigated']['mean_ci95'][0]:+,.0f} to "
-                             f"{m['delta_vs_unmitigated']['mean_ci95'][1]:+,.0f}), helps in "
-                             f"{m['probability_mitigation_helps']:.0%} of runs."})
+        recs.append(
+            {
+                "action": "rebalance_inventory",
+                "priority": "high" if saved > 0 else "low",
+                "text": f"Execute {m['n_transfers']} inventory transfers (cost {m['transfer_cost']:,.0f}); "
+                f"expected net cost change {-saved:+,.0f} "
+                f"(95% CI {m['delta_vs_unmitigated']['mean_ci95'][0]:+,.0f} to "
+                f"{m['delta_vs_unmitigated']['mean_ci95'][1]:+,.0f}), helps in "
+                f"{m['probability_mitigation_helps']:.0%} of runs.",
+            }
+        )
     if sc.failed_suppliers:
         dep = dependency_summary()
-        sole = [p for p in dep["single_sourced_products"]
-                if p in {a["product_id"] for a in out["scenario"]["affected"]}]
-        recs.append({"action": "reallocate_sourcing", "priority": "high",
-                     "text": f"Shift open demand from {', '.join(sc.failed_suppliers)} to alternative suppliers "
-                             "(run the supplier-allocation optimiser with this scenario)."})
+        sole = [
+            p
+            for p in dep["single_sourced_products"]
+            if p in {a["product_id"] for a in out["scenario"]["affected"]}
+        ]
+        recs.append(
+            {
+                "action": "reallocate_sourcing",
+                "priority": "high",
+                "text": f"Shift open demand from {', '.join(sc.failed_suppliers)} to alternative suppliers "
+                "(run the supplier-allocation optimiser with this scenario).",
+            }
+        )
         if sole:
-            recs.append({"action": "qualify_alternative_supplier", "priority": "medium",
-                         "text": f"Products {', '.join(sole[:6])} are single-sourced and stock out in this scenario: "
-                                 "qualify a second source."})
+            recs.append(
+                {
+                    "action": "qualify_alternative_supplier",
+                    "priority": "medium",
+                    "text": f"Products {', '.join(sole[:6])} are single-sourced and stock out in this scenario: "
+                    "qualify a second source.",
+                }
+            )
     top = out["scenario"]["affected"][:3]
     if top:
-        recs.append({"action": "expedite", "priority": "medium",
-                     "text": "Highest-exposure positions: " + "; ".join(
-                         f"{a['product_id']}@{a['warehouse_id']} (P(stockout)={a['p_stockout']:.0%})" for a in top)
-                     + ". Consider expediting inbound shipments for these."})
+        recs.append(
+            {
+                "action": "expedite",
+                "priority": "medium",
+                "text": "Highest-exposure positions: "
+                + "; ".join(
+                    f"{a['product_id']}@{a['warehouse_id']} (P(stockout)={a['p_stockout']:.0%})" for a in top
+                )
+                + ". Consider expediting inbound shipments for these.",
+            }
+        )
     return recs

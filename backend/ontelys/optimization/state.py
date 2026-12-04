@@ -9,31 +9,37 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Annotated, Any
 
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from ontelys.core.analytics import as_of, q
 from ontelys.ml.forecast import daily_forecast_matrix
+
+SupplierId = Annotated[str, StringConstraints(pattern=r"^SUP-\d{3}$")]
+WarehouseId = Annotated[str, StringConstraints(pattern=r"^WH-[A-Z]{3}$")]
+ProductId = Annotated[str, StringConstraints(pattern=r"^PRD-\d{4}$")]
 
 
 class Scenario(BaseModel):
     """What-if modifiers. All fields optional; an empty scenario is the baseline."""
 
-    name: str = "baseline"
-    failed_suppliers: list[str] = Field(default_factory=list, max_length=10)
+    name: str = Field("baseline", max_length=80)
+    failed_suppliers: list[SupplierId] = Field(default_factory=list, max_length=10)
     failure_days: int = Field(21, ge=1, le=120)
-    closed_warehouses: list[str] = Field(default_factory=list, max_length=5)
+    closed_warehouses: list[WarehouseId] = Field(default_factory=list, max_length=5)
     closure_days: int = Field(7, ge=1, le=60)
     demand_multiplier: float = Field(1.0, ge=0.1, le=5.0)
-    demand_spike_region: str | None = None  # restrict multiplier to a region (None = all)
-    demand_spike_category: str | None = None
+    demand_spike_region: str | None = Field(
+        None, max_length=16
+    )  # restrict multiplier to a region (None = all)
+    demand_spike_category: str | None = Field(None, max_length=32)
     transport_delay_days: float = Field(0.0, ge=0, le=60)  # extra delay on all inbound/in-flight shipments
     transport_cost_multiplier: float = Field(1.0, ge=0.5, le=5.0)
     inventory_loss_pct: float = Field(0.0, ge=0, le=1.0)
-    inventory_loss_warehouses: list[str] = Field(default_factory=list, max_length=8)
+    inventory_loss_warehouses: list[WarehouseId] = Field(default_factory=list, max_length=8)
 
     def fingerprint(self) -> str:
         return hashlib.sha256(json.dumps(self.model_dump(), sort_keys=True).encode()).hexdigest()[:16]
@@ -105,31 +111,41 @@ def load_state(scenario: Scenario | None = None) -> PlanningState:
         m = np.outer(wmask, pmask)
         mu = np.where(m, mu * sc.demand_multiplier, mu)
         sd = np.where(m, sd * sc.demand_multiplier, sd)
-        notes.append(f"demand x{sc.demand_multiplier} ({sc.demand_spike_region or 'all regions'}, "
-                     f"{sc.demand_spike_category or 'all categories'})")
+        notes.append(
+            f"demand x{sc.demand_multiplier} ({sc.demand_spike_region or 'all regions'}, "
+            f"{sc.demand_spike_category or 'all categories'})"
+        )
 
     routes = q("SELECT origin_id, destination_id, cost_per_unit, transit_days, mode FROM routes")
     lane_cost, lane_days = np.full((W, W), np.inf), np.full((W, W), np.inf)
-    for r in routes[routes["origin_id"].isin(w_ids) & routes["destination_id"].isin(w_ids)].itertuples(index=False):
+    for r in routes[routes["origin_id"].isin(w_ids) & routes["destination_id"].isin(w_ids)].itertuples(
+        index=False
+    ):
         lane_cost[wi[r.origin_id], wi[r.destination_id]] = r.cost_per_unit * sc.transport_cost_multiplier
         lane_days[wi[r.origin_id], wi[r.destination_id]] = r.transit_days
 
-    inbound = q("SELECT s.id, s.origin_id, s.destination_id, s.product_id, s.quantity, s.planned_arrival, s.status, "
-                "s.mode, p.value AS p_late FROM shipments s LEFT JOIN predictions p ON p.entity_id = s.id AND "
-                "p.model_name = 'shipment_delay' WHERE s.status != 'delivered'")
+    inbound = q(
+        "SELECT s.id, s.origin_id, s.destination_id, s.product_id, s.quantity, s.planned_arrival, s.status, "
+        "s.mode, p.value AS p_late FROM shipments s LEFT JOIN predictions p ON p.entity_id = s.id AND "
+        "p.model_name = 'shipment_delay' WHERE s.status != 'delivered'"
+    )
     inbound["planned_arrival"] = pd.to_datetime(inbound["planned_arrival"])
     inbound["day"] = (inbound["planned_arrival"] - ref).dt.days.clip(lower=0) + sc.transport_delay_days
     inbound["p_late"] = inbound["p_late"].fillna(0.3)
     inbound["cancelled"] = inbound["origin_id"].isin(sc.failed_suppliers) & (inbound["status"] == "planned")
     if sc.failed_suppliers:
-        notes.append(f"suppliers {', '.join(sc.failed_suppliers)} unavailable for {sc.failure_days} days "
-                     f"({int(inbound['cancelled'].sum())} planned shipments cancelled)")
+        notes.append(
+            f"suppliers {', '.join(sc.failed_suppliers)} unavailable for {sc.failure_days} days "
+            f"({int(inbound['cancelled'].sum())} planned shipments cancelled)"
+        )
     if sc.transport_delay_days:
         notes.append(f"+{sc.transport_delay_days:g} days on all inbound shipments")
     if sc.closed_warehouses:
         notes.append(f"warehouses {', '.join(sc.closed_warehouses)} closed for {sc.closure_days} days")
 
-    sp = q("SELECT sp.supplier_id, sp.product_id, sp.unit_price, sp.min_order_qty, sp.is_primary FROM supplier_products sp")
+    sp = q(
+        "SELECT sp.supplier_id, sp.product_id, sp.unit_price, sp.min_order_qty, sp.is_primary FROM supplier_products sp"
+    )
     lanes = routes.rename(columns={"origin_id": "supplier_id", "destination_id": "warehouse_id"})
     sourcing = sp.merge(lanes, on="supplier_id")
     sourcing = sourcing[sourcing["warehouse_id"].isin(w_ids)].copy()
@@ -143,13 +159,32 @@ def load_state(scenario: Scenario | None = None) -> PlanningState:
     sourcing["available"] = ~sourcing["supplier_id"].isin(sc.failed_suppliers)
 
     return PlanningState(
-        as_of=ref, warehouses=wh, products=pr, suppliers=su, w_ids=w_ids, p_ids=p_ids, on_hand=on_hand,
-        safety=safety, reorder_point=rop, daily_mu=mu, daily_sd=sd,
-        capacity=wh["capacity_units"].to_numpy(float), holding=wh["holding_cost_per_unit_day"].to_numpy(float),
-        price=pr["unit_price"].to_numpy(float), unit_cost=pr["unit_cost"].to_numpy(float),
-        weight=pr["weight_kg"].to_numpy(float), lane_cost=lane_cost, lane_days=lane_days, inbound=inbound,
-        sourcing=sourcing, scenario=sc, notes=notes)
+        as_of=ref,
+        warehouses=wh,
+        products=pr,
+        suppliers=su,
+        w_ids=w_ids,
+        p_ids=p_ids,
+        on_hand=on_hand,
+        safety=safety,
+        reorder_point=rop,
+        daily_mu=mu,
+        daily_sd=sd,
+        capacity=wh["capacity_units"].to_numpy(float),
+        holding=wh["holding_cost_per_unit_day"].to_numpy(float),
+        price=pr["unit_price"].to_numpy(float),
+        unit_cost=pr["unit_cost"].to_numpy(float),
+        weight=pr["weight_kg"].to_numpy(float),
+        lane_cost=lane_cost,
+        lane_days=lane_days,
+        inbound=inbound,
+        sourcing=sourcing,
+        scenario=sc,
+        notes=notes,
+    )
 
 
 def params_hash(kind: str, params: dict[str, Any]) -> str:
-    return hashlib.sha256(json.dumps({"kind": kind, **params}, sort_keys=True, default=str).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps({"kind": kind, **params}, sort_keys=True, default=str).encode()
+    ).hexdigest()

@@ -28,10 +28,12 @@ def cmd_ingest(args) -> None:
     from ontelys.pipelines.engine import run_all
 
     for r in run_all(trigger="manual", force=args.force):
-        print(f"{r['pipeline']:<22} {r['status']:<8} read={r.get('rows_read', 0):>7} "
-              f"written={r.get('rows_written', 0):>7} rejected={r.get('rows_rejected', 0):>4} "
-              f"dedup={r.get('rows_deduplicated', 0):>4} imputed={r.get('rows_imputed', 0):>4} "
-              f"{r.get('error') or ''}")
+        print(
+            f"{r['pipeline']:<22} {r['status']:<8} read={r.get('rows_read', 0):>7} "
+            f"written={r.get('rows_written', 0):>7} rejected={r.get('rows_rejected', 0):>4} "
+            f"dedup={r.get('rows_deduplicated', 0):>4} imputed={r.get('rows_imputed', 0):>4} "
+            f"{r.get('error') or ''}"
+        )
 
 
 def cmd_train(_args) -> None:
@@ -69,8 +71,13 @@ def main() -> None:
     b.add_argument("--regenerate", action="store_true")
     b.add_argument("--skip-train", action="store_true")
     args = p.parse_args()
-    {"generate": cmd_generate, "init-db": cmd_init_db, "ingest": cmd_ingest, "train": cmd_train,
-     "bootstrap": cmd_bootstrap}[args.cmd](args)
+    {
+        "generate": cmd_generate,
+        "init-db": cmd_init_db,
+        "ingest": cmd_ingest,
+        "train": cmd_train,
+        "bootstrap": cmd_bootstrap,
+    }[args.cmd](args)
 
 
 if __name__ == "__main__":

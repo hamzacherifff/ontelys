@@ -42,43 +42,82 @@ from ontelys.ml.registry import fingerprint, load_active, register
 
 SEED = 11
 CATS = ["mode", "carrier", "origin_region", "dest_region"]
-NUM = ["distance_km", "transit_days", "quantity", "load_kg", "month", "dow", "sup_late_rate", "sup_n_hist",
-       "sup_late_rate_90d", "route_late_rate", "disruption_severity", "lead_buffer_days"]
+NUM = [
+    "distance_km",
+    "transit_days",
+    "quantity",
+    "load_kg",
+    "month",
+    "dow",
+    "sup_late_rate",
+    "sup_n_hist",
+    "sup_late_rate_90d",
+    "route_late_rate",
+    "disruption_severity",
+    "lead_buffer_days",
+]
 FEATURES = NUM + CATS
-PARAMS = dict(objective="binary", learning_rate=0.03, num_leaves=15, min_data_in_leaf=40, feature_fraction=0.85,
-              bagging_fraction=0.85, bagging_freq=1, lambda_l2=2.0, verbose=-1, seed=SEED)
+PARAMS = dict(
+    objective="binary",
+    learning_rate=0.03,
+    num_leaves=15,
+    min_data_in_leaf=40,
+    feature_fraction=0.85,
+    bagging_fraction=0.85,
+    bagging_freq=1,
+    lambda_l2=2.0,
+    verbose=-1,
+    seed=SEED,
+)
 PRIOR_N, PRIOR_RATE = 10.0, 0.3  # Beta prior for smoothed historical rates
 
 
-def _point_in_time_rate(df: pd.DataFrame, hist: pd.DataFrame, key: str, prefix: str, window_days: int | None = None
-                        ) -> pd.DataFrame:
+def _point_in_time_rate(
+    df: pd.DataFrame, hist: pd.DataFrame, key: str, prefix: str, window_days: int | None = None
+) -> pd.DataFrame:
     """Smoothed late rate of prior *arrived* shipments for ``key`` strictly before departure."""
     h = hist.sort_values("arrived")[[key, "arrived", "late"]].copy()
     h["cum_n"] = h.groupby(key).cumcount() + 1
     h["cum_late"] = h.groupby(key)["late"].cumsum()
     left = df[[key, "dep"]].reset_index().sort_values("dep")
-    m = pd.merge_asof(left, h.rename(columns={"arrived": "dep"})[[key, "dep", "cum_n", "cum_late"]], on="dep",
-                      by=key, allow_exact_matches=False, direction="backward")
+    m = pd.merge_asof(
+        left,
+        h.rename(columns={"arrived": "dep"})[[key, "dep", "cum_n", "cum_late"]],
+        on="dep",
+        by=key,
+        allow_exact_matches=False,
+        direction="backward",
+    )
     if window_days:
         left2 = left.assign(dep=left["dep"] - pd.Timedelta(days=window_days))
-        m2 = pd.merge_asof(left2, h.rename(columns={"arrived": "dep"})[[key, "dep", "cum_n", "cum_late"]], on="dep",
-                           by=key, allow_exact_matches=False, direction="backward")
+        m2 = pd.merge_asof(
+            left2,
+            h.rename(columns={"arrived": "dep"})[[key, "dep", "cum_n", "cum_late"]],
+            on="dep",
+            by=key,
+            allow_exact_matches=False,
+            direction="backward",
+        )
         n = m["cum_n"].fillna(0).to_numpy() - m2["cum_n"].fillna(0).to_numpy()
         late = m["cum_late"].fillna(0).to_numpy() - m2["cum_late"].fillna(0).to_numpy()
     else:
         n, late = m["cum_n"].fillna(0).to_numpy(), m["cum_late"].fillna(0).to_numpy()
     rate = (late + PRIOR_N * PRIOR_RATE) / (n + PRIOR_N)
-    out = pd.DataFrame({"index": m["index"], f"{prefix}_late_rate": rate, f"{prefix}_n": n}).set_index("index")
+    out = pd.DataFrame({"index": m["index"], f"{prefix}_late_rate": rate, f"{prefix}_n": n}).set_index(
+        "index"
+    )
     return out.sort_index()
 
 
 def build_frame() -> pd.DataFrame:
-    s = q("SELECT s.id, s.origin_id, s.destination_id, s.route_id, s.carrier, s.mode, s.quantity, s.planned_departure, "
-          "s.planned_arrival, s.actual_arrival, s.delay_days, s.status, p.weight_kg, r.distance_km, r.transit_days, "
-          "su.region AS origin_region, w.region AS dest_region, po.order_date, po.promised_date "
-          "FROM shipments s JOIN routes r ON r.id = s.route_id JOIN products p ON p.id = s.product_id "
-          "JOIN suppliers su ON su.id = s.origin_id JOIN warehouses w ON w.id = s.destination_id "
-          "LEFT JOIN purchase_orders po ON po.id = s.purchase_order_id")
+    s = q(
+        "SELECT s.id, s.origin_id, s.destination_id, s.route_id, s.carrier, s.mode, s.quantity, s.planned_departure, "
+        "s.planned_arrival, s.actual_arrival, s.delay_days, s.status, p.weight_kg, r.distance_km, r.transit_days, "
+        "su.region AS origin_region, w.region AS dest_region, po.order_date, po.promised_date "
+        "FROM shipments s JOIN routes r ON r.id = s.route_id JOIN products p ON p.id = s.product_id "
+        "JOIN suppliers su ON su.id = s.origin_id JOIN warehouses w ON w.id = s.destination_id "
+        "LEFT JOIN purchase_orders po ON po.id = s.purchase_order_id"
+    )
     for c in ("planned_departure", "planned_arrival", "actual_arrival", "order_date", "promised_date"):
         s[c] = pd.to_datetime(s[c])
     s["dep"] = s["planned_departure"]
@@ -100,7 +139,11 @@ def build_frame() -> pd.DataFrame:
     sev = np.zeros(len(s))
     for _, r in d.iterrows():
         hit = (s["dep"] >= r["start_date"]) & (s["dep"] <= r["end_date"])
-        hit &= (s["origin_id"] == r["affected_entity_id"]) if r["affected_entity_id"] else (s["origin_region"] == r["region"])
+        hit &= (
+            (s["origin_id"] == r["affected_entity_id"])
+            if r["affected_entity_id"]
+            else (s["origin_region"] == r["region"])
+        )
         sev = np.where(hit, np.maximum(sev, r["severity"]), sev)
     s["disruption_severity"] = sev
     for c in CATS:
@@ -110,11 +153,18 @@ def build_frame() -> pd.DataFrame:
 
 def _metrics(y: np.ndarray, p: np.ndarray, thr: float) -> dict[str, float]:
     yhat = (p >= thr).astype(int)
-    return {"roc_auc": float(roc_auc_score(y, p)), "pr_auc": float(average_precision_score(y, p)),
-            "precision": float(precision_score(y, yhat, zero_division=0)), "recall": float(recall_score(y, yhat)),
-            "f1": float(f1_score(y, yhat)), "brier": float(brier_score_loss(y, p)),
-            "log_loss": float(log_loss(y, np.clip(p, 1e-6, 1 - 1e-6))), "base_rate": float(y.mean()),
-            "threshold": float(thr), "n": int(len(y))}
+    return {
+        "roc_auc": float(roc_auc_score(y, p)),
+        "pr_auc": float(average_precision_score(y, p)),
+        "precision": float(precision_score(y, yhat, zero_division=0)),
+        "recall": float(recall_score(y, yhat)),
+        "f1": float(f1_score(y, yhat)),
+        "brier": float(brier_score_loss(y, p)),
+        "log_loss": float(log_loss(y, np.clip(p, 1e-6, 1 - 1e-6))),
+        "base_rate": float(y.mean()),
+        "threshold": float(thr),
+        "n": int(len(y)),
+    }
 
 
 def _calibration_curve(y: np.ndarray, p: np.ndarray, bins: int = 10) -> list[dict[str, float]]:
@@ -123,8 +173,14 @@ def _calibration_curve(y: np.ndarray, p: np.ndarray, bins: int = 10) -> list[dic
     for lo, hi in zip(edges[:-1], edges[1:], strict=True):
         m = (p >= lo) & (p < hi if hi < 1 else p <= hi)
         if m.sum() >= 5:
-            out.append({"bin": f"{lo:.1f}-{hi:.1f}", "mean_pred": float(p[m].mean()), "observed": float(y[m].mean()),
-                        "n": int(m.sum())})
+            out.append(
+                {
+                    "bin": f"{lo:.1f}-{hi:.1f}",
+                    "mean_pred": float(p[m].mean()),
+                    "observed": float(y[m].mean()),
+                    "n": int(m.sum()),
+                }
+            )
     return out
 
 
@@ -173,14 +229,22 @@ def train() -> dict[str, Any]:
     dtr = lgb.Dataset(prep(train_df.iloc[:k]), train_df["late"].iloc[:k])
     dva = lgb.Dataset(prep(train_df.iloc[k:]), train_df["late"].iloc[k:], reference=dtr)
     # small, documented grid; selection uses the inner validation slice only (never calibration/test)
-    grid = [dict(num_leaves=nl, min_data_in_leaf=md, learning_rate=lr)
-            for nl in (4, 7, 15) for md in (40, 120) for lr in (0.02, 0.05)]
+    grid = [
+        dict(num_leaves=nl, min_data_in_leaf=md, learning_rate=lr)
+        for nl in (4, 7, 15)
+        for md in (40, 120)
+        for lr in (0.02, 0.05)
+    ]
     search = []
     for g in grid:
-        b = lgb.train({**PARAMS, **g}, dtr, 3000, valid_sets=[dva],
-                      callbacks=[lgb.early_stopping(100, verbose=False)])
-        auc = float(roc_auc_score(train_df["late"].iloc[k:], b.predict(prep(train_df.iloc[k:]),
-                                                                        num_iteration=b.best_iteration)))
+        b = lgb.train(
+            {**PARAMS, **g}, dtr, 3000, valid_sets=[dva], callbacks=[lgb.early_stopping(100, verbose=False)]
+        )
+        auc = float(
+            roc_auc_score(
+                train_df["late"].iloc[k:], b.predict(prep(train_df.iloc[k:]), num_iteration=b.best_iteration)
+            )
+        )
         search.append({**g, "val_auc": round(auc, 4), "rounds": int(b.best_iteration)})
     best = max(search, key=lambda r: r["val_auc"])
     params = {**PARAMS, **{k_: best[k_] for k_ in ("num_leaves", "min_data_in_leaf", "learning_rate")}}
@@ -205,14 +269,22 @@ def train() -> dict[str, Any]:
     lr = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000))
     Xn = pd.get_dummies(train_df[FEATURES], columns=CATS, dtype=float)
     lr.fit(Xn, train_df["late"])
-    Xt = pd.get_dummies(test_df[FEATURES], columns=CATS, dtype=float).reindex(columns=Xn.columns, fill_value=0)
+    Xt = pd.get_dummies(test_df[FEATURES], columns=CATS, dtype=float).reindex(
+        columns=Xn.columns, fill_value=0
+    )
     p_lr = lr.predict_proba(Xt)[:, 1]
-    baselines = {"supplier_history_rate": {"roc_auc": float(roc_auc_score(y, base_rate_p)),
-                                           "pr_auc": float(average_precision_score(y, base_rate_p))},
-                 "logistic_regression": {"roc_auc": float(roc_auc_score(y, p_lr)),
-                                         "pr_auc": float(average_precision_score(y, p_lr)),
-                                         "brier": float(brier_score_loss(y, p_lr))},
-                 "prevalence": {"pr_auc": float(y.mean())}}
+    baselines = {
+        "supplier_history_rate": {
+            "roc_auc": float(roc_auc_score(y, base_rate_p)),
+            "pr_auc": float(average_precision_score(y, base_rate_p)),
+        },
+        "logistic_regression": {
+            "roc_auc": float(roc_auc_score(y, p_lr)),
+            "pr_auc": float(average_precision_score(y, p_lr)),
+            "brier": float(brier_score_loss(y, p_lr)),
+        },
+        "prevalence": {"pr_auc": float(y.mean())},
+    }
 
     # permutation importance on the test window (drop in ROC-AUC), plus gain importance
     rng = np.random.default_rng(SEED)
@@ -228,21 +300,39 @@ def train() -> dict[str, Any]:
     gt = sum(gain.values()) or 1
 
     mv_id = register(
-        "shipment_delay", "LightGBM binary + isotonic calibration", model,
-        params={**params, "num_boost_round": int(best["rounds"]), "label": "delay_days > 1",
-                "hyperparameter_search": search},
-        features=FEATURES, metrics=metrics, baselines=baselines,
-        data_window={"train": [str(train_df["dep"].min().date()), str(c1.date())],
-                     "calibration": [str(c1.date()), str(c2.date())],
-                     "test": [str(c2.date()), str(test_df["dep"].max().date())],
-                     "n_train": len(train_df), "n_cal": len(cal_df), "n_test": len(test_df)},
-        data_fp=fingerprint(lab[["id", "late"]]), seconds=time.perf_counter() - t0,
-        diagnostics={"calibration_curve": _calibration_curve(y, p),
-                     "calibration_curve_uncalibrated": _calibration_curve(y, p_raw),
-                     "permutation_importance_auc_drop": dict(sorted(perm.items(), key=lambda x: -x[1])),
-                     "gain_importance": {k: round(float(v) / gt, 4) for k, v in sorted(gain.items(), key=lambda x: -x[1])},
-                     "confusion": _confusion(y, p, thr),
-                     "oracle_auc_synthetic": _oracle_auc(test_df)})
+        "shipment_delay",
+        "LightGBM binary + isotonic calibration",
+        model,
+        params={
+            **params,
+            "num_boost_round": int(best["rounds"]),
+            "label": "delay_days > 1",
+            "hyperparameter_search": search,
+        },
+        features=FEATURES,
+        metrics=metrics,
+        baselines=baselines,
+        data_window={
+            "train": [str(train_df["dep"].min().date()), str(c1.date())],
+            "calibration": [str(c1.date()), str(c2.date())],
+            "test": [str(c2.date()), str(test_df["dep"].max().date())],
+            "n_train": len(train_df),
+            "n_cal": len(cal_df),
+            "n_test": len(test_df),
+        },
+        data_fp=fingerprint(lab[["id", "late"]]),
+        seconds=time.perf_counter() - t0,
+        diagnostics={
+            "calibration_curve": _calibration_curve(y, p),
+            "calibration_curve_uncalibrated": _calibration_curve(y, p_raw),
+            "permutation_importance_auc_drop": dict(sorted(perm.items(), key=lambda x: -x[1])),
+            "gain_importance": {
+                k: round(float(v) / gt, 4) for k, v in sorted(gain.items(), key=lambda x: -x[1])
+            },
+            "confusion": _confusion(y, p, thr),
+            "oracle_auc_synthetic": _oracle_auc(test_df),
+        },
+    )
     n_pred = predict_open(s)
     return {"model_version_id": mv_id, "test": metrics, "baselines": baselines, "predictions_written": n_pred}
 
@@ -265,18 +355,32 @@ def _oracle_auc(te: pd.DataFrame) -> float | None:
     days = SCALES[get_settings().dataset_scale]["days"]
     start = pd.Timestamp(AS_OF) - pd.Timedelta(days=days - 1)
     di = (te["dep"] - start).dt.days.to_numpy()
-    rel = np.array([lat[o]["reliability"] + lat[o]["drift"] * d / days for o, d in zip(te["origin_id"], di, strict=True)])
-    peak = (te["dep"].dt.month.isin([11, 12]) | ((te["origin_region"].astype(str) == "APAC")
-                                                & (te["dep"].dt.month == 2))).astype(float)
-    z = (5 * (1 - rel) + 0.35 * (te["mode"].astype(str) == "sea") + 0.12 * te["distance_km"] / 5000 + 0.7 * peak
-         + 3 * te["disruption_severity"] + te["carrier"].astype(str).map(CARRIERS).astype(float))
+    rel = np.array(
+        [lat[o]["reliability"] + lat[o]["drift"] * d / days for o, d in zip(te["origin_id"], di, strict=True)]
+    )
+    peak = (
+        te["dep"].dt.month.isin([11, 12])
+        | ((te["origin_region"].astype(str) == "APAC") & (te["dep"].dt.month == 2))
+    ).astype(float)
+    z = (
+        5 * (1 - rel)
+        + 0.35 * (te["mode"].astype(str) == "sea")
+        + 0.12 * te["distance_km"] / 5000
+        + 0.7 * peak
+        + 3 * te["disruption_severity"]
+        + te["carrier"].astype(str).map(CARRIERS).astype(float)
+    )
     return round(float(roc_auc_score(te["late"], z)), 4)
 
 
 def _confusion(y, p, thr) -> dict[str, int]:
     yhat = p >= thr
-    return {"tp": int(((y == 1) & yhat).sum()), "fp": int(((y == 0) & yhat).sum()),
-            "fn": int(((y == 1) & ~yhat).sum()), "tn": int(((y == 0) & ~yhat).sum())}
+    return {
+        "tp": int(((y == 1) & yhat).sum()),
+        "fp": int(((y == 0) & yhat).sum()),
+        "fn": int(((y == 1) & ~yhat).sum()),
+        "tn": int(((y == 0) & ~yhat).sum()),
+    }
 
 
 def predict_open(frame: pd.DataFrame | None = None) -> int:
@@ -292,10 +396,23 @@ def predict_open(frame: pd.DataFrame | None = None) -> int:
     for i, (sid, pv) in enumerate(zip(open_["id"], p, strict=True)):
         c = contrib[i, :-1]
         top = np.argsort(-np.abs(c))[:4]
-        drivers = [{"feature": FEATURES[j], "value": _jsonable(open_.iloc[i][FEATURES[j]]),
-                    "contribution": round(float(c[j]), 4)} for j in top]
-        rows.append(Prediction(model_name="shipment_delay", model_version_id=mv.id, entity_id=sid, value=float(pv),
-                               extra={"drivers": drivers, "late_flag": bool(pv >= model.threshold)}))
+        drivers = [
+            {
+                "feature": FEATURES[j],
+                "value": _jsonable(open_.iloc[i][FEATURES[j]]),
+                "contribution": round(float(c[j]), 4),
+            }
+            for j in top
+        ]
+        rows.append(
+            Prediction(
+                model_name="shipment_delay",
+                model_version_id=mv.id,
+                entity_id=sid,
+                value=float(pv),
+                extra={"drivers": drivers, "late_flag": bool(pv >= model.threshold)},
+            )
+        )
     with session_scope() as sess:
         sess.query(Prediction).filter(Prediction.model_name == "shipment_delay").delete()
         sess.add_all(rows)

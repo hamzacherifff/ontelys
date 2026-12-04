@@ -17,6 +17,5 @@ def fetch_page(name: str, page: int = 1, since: str | None = None) -> dict:
     if since:
         items = [i for i in items if i.get("start_date", "") > since]
     lo = (page - 1) * PAGE_SIZE
-    chunk = items[lo: lo + PAGE_SIZE]
-    return {"items": chunk, "next_page": page + 1 if lo + PAGE_SIZE < len(items) else None,
-            "synthetic": True}
+    chunk = items[lo : lo + PAGE_SIZE]
+    return {"items": chunk, "next_page": page + 1 if lo + PAGE_SIZE < len(items) else None, "synthetic": True}

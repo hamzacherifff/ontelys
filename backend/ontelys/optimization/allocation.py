@@ -32,7 +32,7 @@ import numpy as np
 from ortools.linear_solver import pywraplp
 from pydantic import BaseModel, Field
 
-from ontelys.optimization.state import PlanningState, Scenario, load_state
+from ontelys.optimization.state import PlanningState, ProductId, Scenario, load_state
 
 FIXED_ORDER_COST = 250.0
 UNMET_PENALTY_MULT = 3.0  # x unit price
@@ -43,7 +43,7 @@ class AllocationParams(BaseModel):
     risk_aversion: float = Field(0.5, ge=0, le=5)  # lambda
     max_supplier_share: float = Field(0.8, ge=0.3, le=1.0)
     min_on_time_rate: float | None = Field(None, ge=0.5, le=0.99)
-    product_ids: list[str] | None = None
+    product_ids: list[ProductId] | None = Field(None, max_length=40)
     time_limit_s: int = Field(20, ge=1, le=60)
     scenario: Scenario = Field(default_factory=Scenario)
 
@@ -68,8 +68,14 @@ def solve(params: AllocationParams, st: PlanningState | None = None) -> dict[str
     products = [p for p in (params.product_ids or st.p_ids) if p in pj]
     src = st.sourcing[st.sourcing["product_id"].isin(products)].copy()
     cap = {r.id: r.capacity_units_per_week * params.weeks for r in st.suppliers.itertuples(index=False)}
-    avail_frac = {s: (max(0.0, 1 - params.scenario.failure_days / (7 * params.weeks))
-                      if s in params.scenario.failed_suppliers else 1.0) for s in cap}
+    avail_frac = {
+        s: (
+            max(0.0, 1 - params.scenario.failure_days / (7 * params.weeks))
+            if s in params.scenario.failed_suppliers
+            else 1.0
+        )
+        for s in cap
+    }
 
     solver = pywraplp.Solver.CreateSolver("SCIP")
     solver.SetTimeLimit(params.time_limit_s * 1000)
@@ -82,9 +88,14 @@ def solve(params: AllocationParams, st: PlanningState | None = None) -> dict[str
         q[k] = solver.NumVar(0, float(n), f"q_{'_'.join(k)}")
         y[k] = solver.BoolVar(f"y_{'_'.join(k)}")
         price = float(r.unit_price)
-        unit[k] = dict(price=price, transport=float(r.cost_per_unit) * float(st.weight[pj[r.product_id]]),
-                       risk=params.risk_aversion * float(r.late_rate) * price, late_rate=float(r.late_rate),
-                       moq=float(r.min_order_qty), lead_days=float(r.transit_days))
+        unit[k] = dict(
+            price=price,
+            transport=float(r.cost_per_unit) * float(st.weight[pj[r.product_id]]),
+            risk=params.risk_aversion * float(r.late_rate) * price,
+            late_rate=float(r.late_rate),
+            moq=float(r.min_order_qty),
+            lead_days=float(r.transit_days),
+        )
         solver.Add(q[k] >= min(unit[k]["moq"], float(n)) * y[k])
         solver.Add(q[k] <= float(n) * y[k])
     u = {}
@@ -110,62 +121,104 @@ def solve(params: AllocationParams, st: PlanningState | None = None) -> dict[str
         # on-time *fulfilment of demand*: unmet units count as not on time, so the target cannot be met
         # trivially by buying nothing
         total_need = float(sum(need[wi[w], pj[p]] for p in products for w in st.w_ids))
-        cons["service_level"] = solver.Add(sum((1 - unit[k]["late_rate"]) * q[k] for k in q)
-                                           >= params.min_on_time_rate * total_need)
+        cons["service_level"] = solver.Add(
+            sum((1 - unit[k]["late_rate"]) * q[k] for k in q) >= params.min_on_time_rate * total_need
+        )
     price_of = {p: float(st.price[pj[p]]) for p in products}
-    obj = (sum((unit[k]["price"] + unit[k]["transport"] + unit[k]["risk"]) * q[k] for k in q)
-           + FIXED_ORDER_COST * sum(y.values()) + sum(UNMET_PENALTY_MULT * price_of[p] * u[p, w] for (p, w) in u))
+    obj = (
+        sum((unit[k]["price"] + unit[k]["transport"] + unit[k]["risk"]) * q[k] for k in q)
+        + FIXED_ORDER_COST * sum(y.values())
+        + sum(UNMET_PENALTY_MULT * price_of[p] * u[p, w] for (p, w) in u)
+    )
     solver.Minimize(obj)
     status = solver.Solve()
-    status_name = {pywraplp.Solver.OPTIMAL: "OPTIMAL", pywraplp.Solver.FEASIBLE: "FEASIBLE (time limit)",
-                   pywraplp.Solver.INFEASIBLE: "INFEASIBLE"}.get(status, "NOT_SOLVED")
+    status_name = {
+        pywraplp.Solver.OPTIMAL: "OPTIMAL",
+        pywraplp.Solver.FEASIBLE: "FEASIBLE (time limit)",
+        pywraplp.Solver.INFEASIBLE: "INFEASIBLE",
+    }.get(status, "NOT_SOLVED")
 
     baseline = _incumbent(st, src, need, products, cap, avail_frac, params)
     out: dict[str, Any] = {
-        "status": status_name, "weeks": params.weeks, "scenario_notes": st.notes, "baseline": baseline,
-        "model": {"solver": "SCIP (MIP)", "variables": solver.NumVariables(), "constraints": solver.NumConstraints(),
-                  "objective": "minimize purchase + transport + risk penalty + fixed order cost + unmet penalty",
-                  "constraint_families": ["demand balance per product/warehouse", "supplier capacity x availability",
-                                          "MOQ and lane activation (binary)",
-                                          f"diversification: <= {params.max_supplier_share:.0%} per supplier",
-                                          *([f"on-time rate >= {params.min_on_time_rate:.0%}"]
-                                            if params.min_on_time_rate else [])]},
-        "solve_ms": round((time.perf_counter() - t0) * 1000, 1)}
+        "status": status_name,
+        "weeks": params.weeks,
+        "scenario_notes": st.notes,
+        "baseline": baseline,
+        "model": {
+            "solver": "SCIP (MIP)",
+            "variables": solver.NumVariables(),
+            "constraints": solver.NumConstraints(),
+            "objective": "minimize purchase + transport + risk penalty + fixed order cost + unmet penalty",
+            "constraint_families": [
+                "demand balance per product/warehouse",
+                "supplier capacity x availability",
+                "MOQ and lane activation (binary)",
+                f"diversification: <= {params.max_supplier_share:.0%} per supplier",
+                *([f"on-time rate >= {params.min_on_time_rate:.0%}"] if params.min_on_time_rate else []),
+            ],
+        },
+        "solve_ms": round((time.perf_counter() - t0) * 1000, 1),
+    }
     if status_name in ("INFEASIBLE", "NOT_SOLVED"):
         if params.min_on_time_rate is not None:
             relaxed = solve(params.model_copy(update={"min_on_time_rate": None}), st)
-            out["diagnosis"] = (f"An on-time fulfilment rate of {params.min_on_time_rate:.0%} cannot be met with "
-                                f"the available suppliers' reliability and capacity; the cost-optimal plan without "
-                                f"that target achieves {relaxed['optimized']['expected_on_time_rate']:.1%} on-time "
-                                f"for the volume it buys.")
+            out["diagnosis"] = (
+                f"An on-time fulfilment rate of {params.min_on_time_rate:.0%} cannot be met with "
+                f"the available suppliers' reliability and capacity; the cost-optimal plan without "
+                f"that target achieves {relaxed['optimized']['expected_on_time_rate']:.1%} on-time "
+                f"for the volume it buys."
+            )
         return out
     lines, by_sup = [], {}
     for k, var in q.items():
         v = var.solution_value()
         if v > 0.5:
             uc = unit[k]
-            lines.append({"supplier_id": k[0], "product_id": k[1], "warehouse_id": k[2], "units": round(v, 1),
-                          "unit_price": uc["price"], "unit_transport": round(uc["transport"], 3),
-                          "late_rate": round(uc["late_rate"], 3), "lead_days": uc["lead_days"],
-                          "cost": round(v * (uc["price"] + uc["transport"]), 2)})
+            lines.append(
+                {
+                    "supplier_id": k[0],
+                    "product_id": k[1],
+                    "warehouse_id": k[2],
+                    "units": round(v, 1),
+                    "unit_price": uc["price"],
+                    "unit_transport": round(uc["transport"], 3),
+                    "late_rate": round(uc["late_rate"], 3),
+                    "lead_days": uc["lead_days"],
+                    "cost": round(v * (uc["price"] + uc["transport"]), 2),
+                }
+            )
             by_sup[k[0]] = by_sup.get(k[0], 0) + v
     unmet = sum(v.solution_value() for v in u.values())
     purchase = sum(l_["cost"] for l_ in lines)
     vol = sum(l_["units"] for l_ in lines) or 1
-    opt = {"purchase_and_transport": round(purchase, 2), "orders": len(lines),
-           "fixed_order_cost": round(FIXED_ORDER_COST * len(lines), 2), "unmet_units": round(unmet, 1),
-           "expected_on_time_rate": sum((1 - l_["late_rate"]) * l_["units"] for l_ in lines) / vol,
-           "expected_late_units": round(sum(l_["late_rate"] * l_["units"] for l_ in lines), 1),
-           "supplier_volume": {k: round(v, 1) for k, v in sorted(by_sup.items(), key=lambda x: -x[1])}}
-    opt["total_cost_ex_risk"] = round(purchase + opt["fixed_order_cost"]
-                                      + sum(UNMET_PENALTY_MULT * price_of[p] * u[p, w].solution_value() for (p, w) in u), 2)
-    out.update(objective=round(solver.Objective().Value(), 2), optimized=opt, allocations=sorted(
-        lines, key=lambda r: -r["cost"])[:300], mip_gap=_gap(solver),
+    opt = {
+        "purchase_and_transport": round(purchase, 2),
+        "orders": len(lines),
+        "fixed_order_cost": round(FIXED_ORDER_COST * len(lines), 2),
+        "unmet_units": round(unmet, 1),
+        "expected_on_time_rate": sum((1 - l_["late_rate"]) * l_["units"] for l_ in lines) / vol,
+        "expected_late_units": round(sum(l_["late_rate"] * l_["units"] for l_ in lines), 1),
+        "supplier_volume": {k: round(v, 1) for k, v in sorted(by_sup.items(), key=lambda x: -x[1])},
+    }
+    opt["total_cost_ex_risk"] = round(
+        purchase
+        + opt["fixed_order_cost"]
+        + sum(UNMET_PENALTY_MULT * price_of[p] * u[p, w].solution_value() for (p, w) in u),
+        2,
+    )
+    out.update(
+        objective=round(solver.Objective().Value(), 2),
+        optimized=opt,
+        allocations=sorted(lines, key=lambda r: -r["cost"])[:300],
+        mip_gap=_gap(solver),
         savings_vs_baseline=round(baseline["total_cost_ex_risk"] - opt["total_cost_ex_risk"], 2),
-        tradeoffs=[f"Expected late units: {opt['expected_late_units']:,.0f} vs {baseline['expected_late_units']:,.0f} "
-                   "under the incumbent policy.",
-                   f"Unmet demand: {opt['unmet_units']:,.0f} vs {baseline['unmet_units']:,.0f} units.",
-                   "Shadow prices are not reported for MIPs (duals are undefined with integer variables)."])
+        tradeoffs=[
+            f"Expected late units: {opt['expected_late_units']:,.0f} vs {baseline['expected_late_units']:,.0f} "
+            "under the incumbent policy.",
+            f"Unmet demand: {opt['unmet_units']:,.0f} vs {baseline['unmet_units']:,.0f} units.",
+            "Shadow prices are not reported for MIPs (duals are undefined with integer variables).",
+        ],
+    )
     return out
 
 
@@ -203,9 +256,17 @@ def _incumbent(st, src, need, products, cap, avail_frac, params) -> dict[str, An
             if got > 0:
                 orders += 1
                 vol += got
-                purchase += got * (float(r["unit_price"]) + float(r["cost_per_unit"]) * float(st.weight[pj[p]]))
+                purchase += got * (
+                    float(r["unit_price"]) + float(r["cost_per_unit"]) * float(st.weight[pj[p]])
+                )
                 late += got * float(r["late_rate"])
     total = purchase + FIXED_ORDER_COST * orders + unmet_cost
-    return {"policy": "incumbent: 100% primary supplier", "purchase_and_transport": round(purchase, 2),
-            "orders": orders, "unmet_units": round(unmet, 1), "expected_late_units": round(late, 1),
-            "expected_on_time_rate": 1 - late / max(vol, 1), "total_cost_ex_risk": round(total, 2)}
+    return {
+        "policy": "incumbent: 100% primary supplier",
+        "purchase_and_transport": round(purchase, 2),
+        "orders": orders,
+        "unmet_units": round(unmet, 1),
+        "expected_late_units": round(late, 1),
+        "expected_on_time_rate": 1 - late / max(vol, 1),
+        "total_cost_ex_risk": round(total, 2),
+    }

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import time
 import traceback
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import networkx as nx
@@ -49,13 +49,20 @@ def _cast_expr(c: Column) -> pl.Expr:
     raw = pl.col(c.name).cast(pl.Utf8).str.strip_chars()
     raw = pl.when(raw == "").then(None).otherwise(raw)
     if c.dtype == "date":
-        return pl.coalesce(raw.str.slice(0, 10).str.to_date("%Y-%m-%d", strict=False),
-                           raw.str.slice(0, 10).str.to_date("%Y/%m/%d", strict=False),
-                           raw.str.slice(0, 10).str.to_date("%d.%m.%Y", strict=False))
+        return pl.coalesce(
+            raw.str.slice(0, 10).str.to_date("%Y-%m-%d", strict=False),
+            raw.str.slice(0, 10).str.to_date("%Y/%m/%d", strict=False),
+            raw.str.slice(0, 10).str.to_date("%d.%m.%Y", strict=False),
+        )
     if c.dtype == "bool":
         low = raw.str.to_lowercase()
-        return (pl.when(low.is_in(["true", "1", "yes", "t"])).then(True)
-                .when(low.is_in(["false", "0", "no", "f"])).then(False).otherwise(None))
+        return (
+            pl.when(low.is_in(["true", "1", "yes", "t"]))
+            .then(True)
+            .when(low.is_in(["false", "0", "no", "f"]))
+            .then(False)
+            .otherwise(None)
+        )
     if c.dtype == "int":
         return raw.cast(pl.Float64, strict=False).round(0).cast(pl.Int64, strict=False)
     if c.dtype == "float":
@@ -67,8 +74,9 @@ def _cast_expr(c: Column) -> pl.Expr:
 
 
 def conform(df: pl.DataFrame, spec: PipelineSpec) -> pl.DataFrame:
-    missing = [c.source or c.name for c in spec.columns if (c.source or c.name) not in df.columns
-               and c.required]
+    missing = [
+        c.source or c.name for c in spec.columns if (c.source or c.name) not in df.columns and c.required
+    ]
     if missing:
         raise PipelineError(f"schema mismatch: missing required columns {missing}")
     for c in spec.columns:
@@ -96,8 +104,11 @@ def validate(df: pl.DataFrame, spec: PipelineSpec) -> pl.DataFrame:
         if c.max is not None:
             reasons.append(pl.when(typed > c.max).then(pl.lit(f"{c.name}:above_max")))
         if c.allowed:
-            reasons.append(pl.when(typed.is_not_null() & ~typed.is_in(list(c.allowed)))
-                           .then(pl.lit(f"{c.name}:not_allowed")))
+            reasons.append(
+                pl.when(typed.is_not_null() & ~typed.is_in(list(c.allowed))).then(
+                    pl.lit(f"{c.name}:not_allowed")
+                )
+            )
         casts.append(typed.alias(c.name))
     errors = pl.concat_str(reasons, separator=";", ignore_nulls=True).alias("_errors")
     keep = [c.name for c in spec.columns]
@@ -115,9 +126,11 @@ def check_foreign_keys(df: pl.DataFrame, spec: PipelineSpec, session: Session) -
         # rows in this same batch may reference each other (not the case for our specs) — keep simple
         bad = pl.col(c.name).is_not_null() & ~pl.col(c.name).is_in(list(valid))
         df = df.with_columns(
-            pl.when(bad).then(pl.concat_str([pl.col("_errors"), pl.lit(f";{c.name}:fk_violation")],
-                                            ignore_nulls=True))
-            .otherwise(pl.col("_errors")).alias("_errors"))
+            pl.when(bad)
+            .then(pl.concat_str([pl.col("_errors"), pl.lit(f";{c.name}:fk_violation")], ignore_nulls=True))
+            .otherwise(pl.col("_errors"))
+            .alias("_errors")
+        )
     return df
 
 
@@ -132,19 +145,27 @@ def impute(df: pl.DataFrame, spec: PipelineSpec, session: Session) -> tuple[pl.D
             continue
         if c.impute == "series_median":
             med = pl.col(c.name).median().over(list(spec.series_keys))
-            df = df.with_columns(pl.col(c.name).is_null().alias(f"_imp_{c.name}"),
-                                 pl.col(c.name).fill_null(med))
+            df = df.with_columns(
+                pl.col(c.name).is_null().alias(f"_imp_{c.name}"), pl.col(c.name).fill_null(med)
+            )
         elif c.impute == "lookup:supplier_price":
             sp = Base.metadata.tables["supplier_products"]
             rows = session.execute(select(sp.c.supplier_id, sp.c.product_id, sp.c.unit_price)).all()
-            lut = pl.DataFrame(rows, schema={"supplier_id": pl.Utf8, "product_id": pl.Utf8,
-                                             "_lut": pl.Float64}, orient="row")
-            df = (df.join(lut, on=["supplier_id", "product_id"], how="left")
-                  .with_columns(pl.col(c.name).is_null().alias(f"_imp_{c.name}"),
-                                pl.col(c.name).fill_null(pl.col("_lut"))).drop("_lut"))
+            lut = pl.DataFrame(
+                rows, schema={"supplier_id": pl.Utf8, "product_id": pl.Utf8, "_lut": pl.Float64}, orient="row"
+            )
+            df = (
+                df.join(lut, on=["supplier_id", "product_id"], how="left")
+                .with_columns(
+                    pl.col(c.name).is_null().alias(f"_imp_{c.name}"), pl.col(c.name).fill_null(pl.col("_lut"))
+                )
+                .drop("_lut")
+            )
         elif c.impute.startswith("constant:"):
-            df = df.with_columns(pl.col(c.name).is_null().alias(f"_imp_{c.name}"),
-                                 pl.col(c.name).fill_null(float(c.impute.split(":", 1)[1])))
+            df = df.with_columns(
+                pl.col(c.name).is_null().alias(f"_imp_{c.name}"),
+                pl.col(c.name).fill_null(float(c.impute.split(":", 1)[1])),
+            )
         n += nulls - int(df[c.name].null_count())
         flag = flag | pl.col(f"_imp_{c.name}")
     df = df.with_columns(flag.alias("_imputed"))
@@ -162,10 +183,10 @@ def upsert(session: Session, table_name: str, key: tuple[str, ...], rows: list[d
     ins = pg_insert if dialect == "postgresql" else sqlite_insert
     chunk = max(1, 30000 // max(len(rows[0]), 1)) if dialect == "sqlite" else 5000
     for i in range(0, len(rows), chunk):
-        part = rows[i: i + chunk]
+        part = rows[i : i + chunk]
         stmt = ins(table).values(part)
-        update_cols = {c: stmt.excluded[c] for c in part[0] if c not in key}
-        update_cols["ingested_at"] = datetime.utcnow()
+        update_cols: dict[str, Any] = {c: stmt.excluded[c] for c in part[0] if c not in key}
+        update_cols["ingested_at"] = datetime.now(UTC).replace(tzinfo=None)
         stmt = stmt.on_conflict_do_update(index_elements=list(key), set_=update_cols)
         session.execute(stmt)
     return len(rows)
@@ -177,8 +198,13 @@ def upsert(session: Session, table_name: str, key: tuple[str, ...], rows: list[d
 def _ensure_source(session: Session, spec: PipelineSpec) -> DataSource:
     src = session.get(DataSource, spec.name)
     if src is None:
-        src = DataSource(id=spec.name, kind=spec.source_kind, location=spec.location,
-                         target_table=spec.target_table, description=spec.description)
+        src = DataSource(
+            id=spec.name,
+            kind=spec.source_kind,
+            location=spec.location,
+            target_table=spec.target_table,
+            description=spec.description,
+        )
         session.add(src)
         session.flush()
     return src
@@ -191,8 +217,14 @@ def run_pipeline(name: str, trigger: str = "manual", force: bool = False) -> dic
         src = _ensure_source(s, spec)
         since = None if force else src.watermark
         last_hash = src.content_hash
-        run = PipelineRun(pipeline=spec.name, source_id=spec.name, trigger=trigger, status="running",
-                          started_at=datetime.utcnow(), steps=[])
+        run = PipelineRun(
+            pipeline=spec.name,
+            source_id=spec.name,
+            trigger=trigger,
+            status="running",
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            steps=[],
+        )
         s.add(run)
         s.flush()
         run_id = run.id
@@ -200,15 +232,21 @@ def run_pipeline(name: str, trigger: str = "manual", force: bool = False) -> dic
     def step(label: str, t0: float, **info):
         steps.append({"step": label, "ms": round((time.perf_counter() - t0) * 1000, 1), **info})
 
-    counters = dict(rows_read=0, rows_valid=0, rows_rejected=0, rows_deduplicated=0, rows_imputed=0,
-                    rows_written=0)
+    counters = dict(
+        rows_read=0, rows_valid=0, rows_rejected=0, rows_deduplicated=0, rows_imputed=0, rows_written=0
+    )
     quality: list[dict[str, Any]] = []
     rejected_samples: list[dict] = []
     status, error, new_wm, content_hash = "success", None, since, None
     try:
         t = time.perf_counter()
-        connector = build_connector(spec.source_kind, spec.location, record_path=spec.record_path,
-                                    query=spec.query, watermark_column=spec.watermark_column)
+        connector = build_connector(
+            spec.source_kind,
+            spec.location,
+            record_path=spec.record_path,
+            query=spec.query,
+            watermark_column=spec.watermark_column,
+        )
         ext = connector.extract(since)
         df, content_hash, new_wm = ext.frame, ext.content_hash, ext.new_watermark or since
         counters["rows_read"] = len(df)
@@ -233,8 +271,15 @@ def run_pipeline(name: str, trigger: str = "manual", force: bool = False) -> dic
             df = df.unique(subset=list(spec.key), keep="last", maintain_order=True)  # key conflicts
             counters["rows_deduplicated"] = before - len(df)
             step("deduplicate", t, exact_duplicates=exact, key_conflicts=before - len(df) - exact)
-            quality.append(dict(check="duplicate_rate", column=None, severity="warn",
-                                observed=(before - len(df)) / max(before, 1), threshold=0.05))
+            quality.append(
+                dict(
+                    check="duplicate_rate",
+                    column=None,
+                    severity="warn",
+                    observed=(before - len(df)) / max(before, 1),
+                    threshold=0.05,
+                )
+            )
 
             with session_scope() as s:
                 t = time.perf_counter()
@@ -246,10 +291,19 @@ def run_pipeline(name: str, trigger: str = "manual", force: bool = False) -> dic
                 counters["rows_rejected"] = len(bad)
                 for r in bad.head(MAX_REJECT_SAMPLES).iter_rows(named=True):
                     reason = r.pop("_errors")
-                    rejected_samples.append(dict(reason=reason.strip(";"), payload={k: str(v) for k, v in r.items()}))
+                    rejected_samples.append(
+                        dict(reason=reason.strip(";"), payload={k: str(v) for k, v in r.items()})
+                    )
                 reject_rate = len(bad) / max(len(df), 1)
-                quality.append(dict(check="reject_rate", column=None, severity="error",
-                                    observed=reject_rate, threshold=MAX_REJECT_RATE))
+                quality.append(
+                    dict(
+                        check="reject_rate",
+                        column=None,
+                        severity="error",
+                        observed=reject_rate,
+                        threshold=MAX_REJECT_RATE,
+                    )
+                )
 
                 t = time.perf_counter()
                 good, n_imp = impute(good, spec, s)
@@ -259,21 +313,36 @@ def run_pipeline(name: str, trigger: str = "manual", force: bool = False) -> dic
                 t = time.perf_counter()
                 if spec.flag_injection_column:
                     good = good.with_columns(
-                        pl.col(spec.flag_injection_column).map_elements(looks_like_injection,
-                                                                       return_dtype=pl.Boolean)
-                        .alias("flagged_untrusted"))
+                        pl.col(spec.flag_injection_column)
+                        .map_elements(looks_like_injection, return_dtype=pl.Boolean)
+                        .alias("flagged_untrusted")
+                    )
                     step("prompt_injection_scan", t, flagged=int(good["flagged_untrusted"].sum()))
                 if spec.target_table == "demand_daily":
                     good = good.with_columns(pl.col("_imputed").alias("imputed"))
 
                 for rule in spec.rules:
                     obs = rule.expr(good) if not good.is_empty() else 0.0
-                    quality.append(dict(check=rule.name, column=None, severity=rule.severity,
-                                        observed=obs, threshold=rule.threshold, op=rule.op))
+                    quality.append(
+                        dict(
+                            check=rule.name,
+                            column=None,
+                            severity=rule.severity,
+                            observed=obs,
+                            threshold=rule.threshold,
+                            op=rule.op,
+                        )
+                    )
                 for c in spec.columns:
-                    quality.append(dict(check="null_rate", column=c.name, severity="warn",
-                                        observed=float(good[c.name].null_count() / max(len(good), 1)),
-                                        threshold=0.0 if c.required else 1.0))
+                    quality.append(
+                        dict(
+                            check="null_rate",
+                            column=c.name,
+                            severity="warn",
+                            observed=float(good[c.name].null_count() / max(len(good), 1)),
+                            threshold=0.0 if c.required else 1.0,
+                        )
+                    )
                 failures = [q for q in quality if q["severity"] == "error" and not _passes(q)]
                 if failures:
                     raise PipelineError(f"quality gate failed: {[q['check'] for q in failures]}")
@@ -281,7 +350,8 @@ def run_pipeline(name: str, trigger: str = "manual", force: bool = False) -> dic
 
                 t = time.perf_counter()
                 cols = [c.name for c in spec.columns] + [
-                    x for x in ("flagged_untrusted", "imputed") if x in good.columns]
+                    x for x in ("flagged_untrusted", "imputed") if x in good.columns
+                ]
                 rows = good.select(cols).to_dicts()
                 for r in rows:
                     r["run_id"] = run_id
@@ -293,21 +363,37 @@ def run_pipeline(name: str, trigger: str = "manual", force: bool = False) -> dic
         steps.append({"step": "error", "detail": traceback.format_exc(limit=3)[-1500:]})
 
     with session_scope() as s:
-        run = s.get(PipelineRun, run_id)
-        run.status, run.error, run.finished_at, run.steps = status, error, datetime.utcnow(), steps
+        final = s.get(PipelineRun, run_id)
+        assert final is not None
+        final.status, final.error, final.finished_at, final.steps = (
+            status,
+            error,
+            datetime.now(UTC).replace(tzinfo=None),
+            steps,
+        )
         for k, v in counters.items():
-            setattr(run, k, v)
+            setattr(final, k, v)
         for q in quality:
-            s.add(QualityResult(run_id=run_id, check_name=q["check"], column_name=q["column"], passed=_passes(q),
-                                severity=q["severity"], observed=q["observed"], threshold=q["threshold"],
-                                detail=q.get("op", "<=")))
+            s.add(
+                QualityResult(
+                    run_id=run_id,
+                    check_name=q["check"],
+                    column_name=q["column"],
+                    passed=_passes(q),
+                    severity=q["severity"],
+                    observed=q["observed"],
+                    threshold=q["threshold"],
+                    detail=q.get("op", "<="),
+                )
+            )
         for r in rejected_samples:
             s.add(RejectedRow(run_id=run_id, reason=r["reason"], payload=r["payload"]))
-        src = s.get(DataSource, spec.name)
-        src.last_run_at, src.last_status = datetime.utcnow(), status
+        source = s.get(DataSource, spec.name)
+        assert source is not None
+        source.last_run_at, source.last_status = datetime.now(UTC).replace(tzinfo=None), status
         if status == "success":
-            src.content_hash = content_hash
-            src.watermark = new_wm
+            source.content_hash = content_hash
+            source.watermark = new_wm
     return {"run_id": run_id, "pipeline": name, "status": status, "error": error, **counters}
 
 
@@ -318,14 +404,22 @@ def _passes(q: dict) -> bool:
 
 
 def _record_lineage(s: Session, spec: PipelineSpec, run_id: int) -> None:
-    edges = [(f"source:{spec.name}", f"table:{spec.target_table}",
-              f"{spec.source_kind} extract -> validate -> dedupe -> upsert")]
+    edges = [
+        (
+            f"source:{spec.name}",
+            f"table:{spec.target_table}",
+            f"{spec.source_kind} extract -> validate -> dedupe -> upsert",
+        )
+    ]
     for c in spec.columns:
         if c.fk:
-            edges.append((f"table:{c.fk.split('.')[0]}", f"table:{spec.target_table}", f"fk check on {c.name}"))
+            edges.append(
+                (f"table:{c.fk.split('.')[0]}", f"table:{spec.target_table}", f"fk check on {c.name}")
+            )
     for up, down, tr in edges:
-        e = s.execute(select(LineageEdge).where(LineageEdge.upstream == up, LineageEdge.downstream == down)
-                      ).scalar_one_or_none()
+        e = s.execute(
+            select(LineageEdge).where(LineageEdge.upstream == up, LineageEdge.downstream == down)
+        ).scalar_one_or_none()
         if e is None:
             s.add(LineageEdge(upstream=up, downstream=down, transform=tr, last_run_id=run_id))
         else:

@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
     rate_limit_per_minute: int = 120
     assistant_rate_limit_per_minute: int = 20
+    # Only honour X-Forwarded-For when the app sits behind a proxy you control (PaaS load balancer).
+    trust_proxy_headers: bool = False
 
     # Assistant / LLM provider
     llm_provider: str = "deterministic"  # deterministic | anthropic

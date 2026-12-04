@@ -49,8 +49,9 @@ def current_principal(request: Request) -> Principal:
 
 def require_operator(p: Principal = Depends(current_principal)) -> Principal:
     if get_settings().operator_token is None:
-        raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "write actions are disabled on this deployment (read-only demo)")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "write actions are disabled on this deployment (read-only demo)"
+        )
     if not p.is_operator:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "operator token required")
     return p
@@ -82,7 +83,8 @@ limiter = RateLimiter()
 
 def client_key(request: Request) -> str:
     # Behind a trusted proxy the first X-Forwarded-For hop is the client. Only the first value is used.
-    fwd = request.headers.get("x-forwarded-for")
+    # Otherwise the header is client-controlled and would let anyone dodge the rate limit.
+    fwd = request.headers.get("x-forwarded-for") if get_settings().trust_proxy_headers else None
     return (fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown"))[:64]
 
 

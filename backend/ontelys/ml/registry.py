@@ -24,22 +24,51 @@ def fingerprint(df: pd.DataFrame) -> str:
     return h.hexdigest()
 
 
-def register(name: str, algorithm: str, artifact: Any, *, params: dict, features: list[str], metrics: dict,
-             baselines: dict, data_window: dict, data_fp: str, seconds: float,
-             diagnostics: dict | None = None) -> int:
+def register(
+    name: str,
+    algorithm: str,
+    artifact: Any,
+    *,
+    params: dict,
+    features: list[str],
+    metrics: dict,
+    baselines: dict,
+    data_window: dict,
+    data_fp: str,
+    seconds: float,
+    diagnostics: dict | None = None,
+) -> int:
     root = Path(get_settings().artifacts_dir)
     root.mkdir(parents=True, exist_ok=True)
     with session_scope() as s:
-        prev = s.execute(select(ModelVersion.version).where(ModelVersion.model_name == name)
-                         .order_by(ModelVersion.version.desc())).scalars().first()
+        prev = (
+            s.execute(
+                select(ModelVersion.version)
+                .where(ModelVersion.model_name == name)
+                .order_by(ModelVersion.version.desc())
+            )
+            .scalars()
+            .first()
+        )
         version = (prev or 0) + 1
         path = root / f"{name}_v{version}.joblib"
         joblib.dump(artifact, path)
         s.execute(update(ModelVersion).where(ModelVersion.model_name == name).values(is_active=False))
-        mv = ModelVersion(model_name=name, version=version, algorithm=algorithm, params=params, features=features,
-                          metrics=metrics, baselines=baselines, data_window=data_window, data_fingerprint=data_fp,
-                          artifact_path=str(path), is_active=True, training_seconds=round(seconds, 2),
-                          diagnostics=diagnostics or {})
+        mv = ModelVersion(
+            model_name=name,
+            version=version,
+            algorithm=algorithm,
+            params=params,
+            features=features,
+            metrics=metrics,
+            baselines=baselines,
+            data_window=data_window,
+            data_fingerprint=data_fp,
+            artifact_path=str(path),
+            is_active=True,
+            training_seconds=round(seconds, 2),
+            diagnostics=diagnostics or {},
+        )
         s.add(mv)
         s.flush()
         return mv.id
@@ -50,8 +79,11 @@ _cache: dict[str, tuple[int, Any]] = {}
 
 def load_active(name: str) -> tuple[ModelVersion, Any]:
     with session_scope() as s:
-        mv = s.execute(select(ModelVersion).where(ModelVersion.model_name == name, ModelVersion.is_active)
-                       ).scalars().first()
+        mv = (
+            s.execute(select(ModelVersion).where(ModelVersion.model_name == name, ModelVersion.is_active))
+            .scalars()
+            .first()
+        )
         if mv is None:
             raise LookupError(f"no trained model '{name}'")
         s.expunge(mv)
@@ -67,8 +99,12 @@ def train_all() -> dict[str, Any]:
     from ontelys.ml import anomaly, delay, forecast, risk
 
     out: dict[str, Any] = {}
-    for name, fn in (("demand_forecast", forecast.train), ("shipment_delay", delay.train),
-                     ("anomaly", anomaly.train), ("supplier_risk", risk.compute)):
+    for name, fn in (
+        ("demand_forecast", forecast.train),
+        ("shipment_delay", delay.train),
+        ("anomaly", anomaly.train),
+        ("supplier_risk", risk.compute),
+    ):
         t = time.perf_counter()
         out[name] = fn()
         out[name]["_seconds"] = round(time.perf_counter() - t, 1)
