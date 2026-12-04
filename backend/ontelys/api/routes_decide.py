@@ -96,10 +96,12 @@ def shipment_predictions(limit: int = Query(100, ge=1, le=500)) -> list[dict[str
 
 @router.get("/ml/anomalies")
 def anomalies(detector: str | None = None, limit: int = Query(200, ge=1, le=1000)) -> list[dict[str, Any]]:
-    df = q("SELECT id, detector, entity_id, date, score, detail FROM anomalies ORDER BY score DESC LIMIT :n", n=limit * 3)
     if detector:
-        df = df[df["detector"] == detector]
-    out = _records(df.head(limit))
+        df = q("SELECT id, detector, entity_id, date, score, detail FROM anomalies WHERE detector = :d "
+               "ORDER BY score DESC LIMIT :n", d=detector, n=limit)
+    else:
+        df = q("SELECT id, detector, entity_id, date, score, detail FROM anomalies ORDER BY score DESC LIMIT :n", n=limit)
+    out = _records(df)
     for r in out:
         r["detail"] = _json(r["detail"])
     return out

@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0b0d10;
+  --color-panel: #111418;
+  --color-panel2: #151920;
+  --color-line: #1f242c;
+  --color-fg: #d7dce3;
+  --color-muted: #8b94a3;
+  --color-accent: #4c8dff;
+  --color-good: #3fb97f;
+  --color-warn: #e0a43a;
+  --color-bad: #e5534b;
+  --color-violet: #a78bfa;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+html, body { background: var(--color-bg); color: var(--color-fg); }
+body { font-size: 13px; -webkit-font-smoothing: antialiased; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-size: 0.94em; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--color-line);
+  background: #161a21; color: var(--color-fg); border-radius: 5px; padding: 5px 10px; font-size: 12px;
+}
+.btn:hover:not(:disabled) { border-color: #2d3440; background: #1a1f27; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-primary { background: var(--color-accent); border-color: var(--color-accent); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: #5f9aff; border-color: #5f9aff; }
+.btn-danger { color: var(--color-bad); border-color: color-mix(in srgb, var(--color-bad) 40%, transparent); }
+.btn-sm { padding: 2px 8px; font-size: 11px; }
+
+.input, select.input, textarea.input {
+  background: #0e1115; border: 1px solid var(--color-line); border-radius: 5px; color: var(--color-fg);
+  padding: 5px 8px; font-size: 12px; outline: none;
+}
+.input:focus { border-color: var(--color-accent); }
+input[type="range"] { accent-color: var(--color-accent); }
+input[type="checkbox"] { accent-color: var(--color-accent); }
+
+.spinner {
+  width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--color-line);
+  border-top-color: var(--color-accent); animation: spin .8s linear infinite; display: inline-block;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.prose-answer p { margin: 0 0 8px; }
+.prose-answer ul { margin: 0 0 8px 18px; list-style: disc; }
+.prose-answer strong { color: var(--color-fg); }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: #232a33; border-radius: 6px; }
+::-webkit-scrollbar-track { background: transparent; }

@@ -24,6 +24,7 @@ Bands: high >= 50, medium >= 30, otherwise low.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import numpy as np
@@ -32,6 +33,7 @@ import pandas as pd
 from ontelys.core.analytics import as_of, q
 from ontelys.core.db import session_scope
 from ontelys.core.models import SupplierRiskScore
+from ontelys.ml.registry import fingerprint
 
 WEIGHTS = {"reliability": 0.30, "delay_severity": 0.10, "trend": 0.10, "concentration": 0.15, "exposure": 0.10,
            "active_disruption": 0.15, "predicted_delay": 0.10}
@@ -43,6 +45,7 @@ def _band(score: float) -> str:
 
 
 def compute() -> dict[str, Any]:
+    t0 = time.perf_counter()
     ref = as_of()
     sup = q("SELECT id, name, region FROM suppliers")
     sh = q("SELECT origin_id AS id, actual_arrival, delay_days FROM shipments WHERE status = 'delivered'")
@@ -107,10 +110,40 @@ def compute() -> dict[str, Any]:
         sess.query(SupplierRiskScore).delete()
         sess.add_all(records)
     out.sort(key=lambda r: -r["score"])
-    return {"scored": len(out), "top": out[:5], "weights": WEIGHTS, "validation_synthetic": _validate(out)}
+    raw_late = {r.supplier_id: r.components["raw"].get("late_rate_180d") for r in records}
+    likelihood = {r.supplier_id: sum(r.components["components"][k]["points"] for k in LIKELIHOOD) for r in records}
+    validation = _validate(out, raw_late, likelihood)
+    _register(out, validation, ref, time.perf_counter() - t0)
+    return {"scored": len(out), "top": out[:5], "weights": WEIGHTS, "validation_synthetic": validation}
 
 
-def _validate(out: list[dict]) -> dict | None:
+def _register(out: list[dict], validation: dict | None, ref: Any, seconds: float) -> None:
+    """Version the scorecard like a model so its configuration and validation are auditable."""
+    from ontelys.ml.registry import register
+
+    frame = pd.DataFrame(out)[["supplier_id", "score"]]
+    metrics = {"scored": len(out), "high": sum(r["band"] == "high" for r in out),
+               "medium": sum(r["band"] == "medium" for r in out)}
+    baselines: dict[str, Any] = {}
+    if validation:
+        metrics["spearman_rho_vs_true_unreliability"] = validation["spearman_rho_vs_true_unreliability"]
+        metrics["p_value"] = validation["p_value"]
+        metrics["likelihood_subscore_rho"] = validation.get("likelihood_subscore_rho")
+        baselines["late_rate_180d_only"] = {"spearman_rho_vs_true_unreliability": validation.get("baseline_rho")}
+    register("supplier_risk", "Transparent weighted scorecard (7 components)", dict(WEIGHTS),
+             params={"weights": WEIGHTS, "bands": {"high": ">= 50", "medium": ">= 30", "low": "< 30"}},
+             features=list(WEIGHTS), metrics=metrics, baselines=baselines,
+             data_window={"as_of": str(pd.Timestamp(ref).date()), "suppliers": len(out)},
+             data_fp=fingerprint(frame), seconds=seconds,
+             diagnostics={"validation_note": "Spearman correlation against the generator's latent unreliability "
+                          "(synthetic ground truth, evaluation only - never used for scoring)."})
+
+
+LIKELIHOOD = ("reliability", "delay_severity", "trend", "predicted_delay")
+
+
+def _validate(out: list[dict], raw_late: dict[str, Any] | None = None,
+              likelihood: dict[str, float] | None = None) -> dict | None:
     """SYNTHETIC-ONLY check: rank correlation between the score and the generator's true current
     unreliability (1 - latent reliability incl. drift). Uses evaluation-only ground truth."""
     import json
@@ -127,7 +160,15 @@ def _validate(out: list[dict]) -> dict | None:
     true_unrel = [1 - (lat[i]["reliability"] + lat[i]["drift"]) for i in ids]
     score = [next(r["score"] for r in out if r["supplier_id"] == i) for i in ids]
     rho, pval = spearmanr(score, true_unrel)
-    return {"spearman_rho_vs_true_unreliability": round(float(rho), 3), "p_value": float(pval), "n": len(ids)}
+    res = {"spearman_rho_vs_true_unreliability": round(float(rho), 3), "p_value": float(pval), "n": len(ids)}
+    if raw_late:
+        base = [raw_late.get(i) or 0.0 for i in ids]
+        res["baseline_rho"] = round(float(spearmanr(base, true_unrel)[0]), 3)
+    if likelihood:
+        res["likelihood_subscore_rho"] = round(float(spearmanr([likelihood[i] for i in ids], true_unrel)[0]), 3)
+    res["note"] = ("The composite score ranks RISK (likelihood x impact: concentration, exposure, disruptions). The "
+                   "ground truth only measures unreliability, so the likelihood sub-score is the fair comparison.")
+    return res
 
 
 def latest_scores() -> list[dict[str, Any]]:

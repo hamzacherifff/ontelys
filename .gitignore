@@ -18,3 +18,7 @@ coverage/
 .mypy_cache/
 playwright-report/
 test-results/
+*.db-shm
+*.db-wal
+*.sqlite-shm
+*.sqlite-wal

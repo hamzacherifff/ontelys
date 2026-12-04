@@ -274,7 +274,7 @@ def compare(params: SimulationParams, mitigate: bool = True) -> dict[str, Any]:
         out["mitigated"] = _public(mit)
         out["mitigation"] = {"plan_status": plan["status"], "n_transfers": len(transfers),
                              "transfer_cost": plan.get("optimized", {}).get("transfer_cost", 0.0),
-                             "transfers": transfers[:25], "delta_vs_unmitigated": _dist(dm),
+                             "transfers": transfers, "delta_vs_unmitigated": _dist(dm),
                              "probability_mitigation_helps": float((dm < 0).mean())}
     out["recommendations"] = _recommend(params.scenario, out)
     out["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
