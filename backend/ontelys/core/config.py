@@ -1,0 +1,47 @@
+"""Application settings, loaded from environment variables (prefix ONTELYS_)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="ONTELYS_", env_file=".env", extra="ignore")
+
+    env: str = "development"
+    # SQLite is the zero-setup default; Docker Compose and production use PostgreSQL.
+    database_url: str = f"sqlite:///{(REPO_ROOT / 'ontelys.db').as_posix()}"
+    data_dir: Path = REPO_ROOT / "data" / "raw"
+    artifacts_dir: Path = REPO_ROOT / "artifacts"
+    seed: int = 42
+    # Scale of the synthetic world. "small" is used by tests; "demo" by the public demo.
+    dataset_scale: str = "demo"
+
+    # Security
+    operator_token: SecretStr | None = None  # required for write actions; unset => writes disabled
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
+    rate_limit_per_minute: int = 120
+    assistant_rate_limit_per_minute: int = 20
+
+    # Assistant / LLM provider
+    llm_provider: str = "deterministic"  # deterministic | anthropic | openai
+    anthropic_api_key: SecretStr | None = None
+    anthropic_model: str = "claude-sonnet-5-5"
+    openai_api_key: SecretStr | None = None
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+
+    # Scheduler (in-process). Disabled by default; on free tiers use an external cron instead.
+    scheduler_enabled: bool = False
+    scheduler_interval_minutes: int = 60
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
