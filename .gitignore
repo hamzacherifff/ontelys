@@ -22,3 +22,4 @@ test-results/
 *.db-wal
 *.sqlite-shm
 *.sqlite-wal
+*.tsbuildinfo

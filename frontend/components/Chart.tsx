@@ -34,7 +34,7 @@ export function Chart({ option, height = 240, onClick, ariaLabel }: {
   const ref = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
   const clickRef = useRef(onClick);
-  clickRef.current = onClick;
+  useEffect(() => { clickRef.current = onClick; });
   useEffect(() => {
     if (!ref.current) return;
     const c = echarts.init(ref.current, undefined, { renderer: "canvas" });

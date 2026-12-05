@@ -47,7 +47,9 @@ function Simulator() {
   const [pinned, setPinned] = useState<SimResult | null>(null);
   const sim = useMutation<SimResult>();
   const history = useApi<{ id: number; created_at: string; scenario: Scenario; seed: number; n_runs: number }[]>(`/simulate/runs?r=${sim.data?.run_id ?? 0}`);
-  useEffect(() => setSc(initial), [initial]);
+  // Reset the form when the URL scenario changes (state adjusted during render, not in an effect).
+  const [prevInitial, setPrevInitial] = useState(initial);
+  if (prevInitial !== initial) { setPrevInitial(initial); setSc(initial); }
   const runParam = params.get("run");
   useEffect(() => {
     if (!runParam) return;

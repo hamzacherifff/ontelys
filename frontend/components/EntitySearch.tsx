@@ -13,9 +13,10 @@ export function EntitySearch({ onPick, placeholder = "Search suppliers, warehous
   const [err, setErr] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const box = useRef<HTMLDivElement>(null);
+  const shown = q.trim() ? hits : [];
   useEffect(() => {
     const term = q.trim();
-    if (term.length < 1) { setHits([]); return; }
+    if (term.length < 1) return;
     const ctl = new AbortController();
     const t = setTimeout(() => {
       api<Hit[]>(`/ontology/search?q=${encodeURIComponent(term.slice(0, 64))}`, { signal: ctl.signal })
@@ -35,15 +36,15 @@ export function EntitySearch({ onPick, placeholder = "Search suppliers, warehous
       <input className="input w-full" value={q} placeholder={placeholder} autoFocus={autoFocus} aria-label="Search entities"
         onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown") { setActive((a) => Math.min(a + 1, hits.length - 1)); e.preventDefault(); }
+          if (e.key === "ArrowDown") { setActive((a) => Math.min(a + 1, shown.length - 1)); e.preventDefault(); }
           if (e.key === "ArrowUp") { setActive((a) => Math.max(a - 1, 0)); e.preventDefault(); }
-          if (e.key === "Enter") { if (hits[active]) pick(hits[active].id); else if (q.trim()) pick(q.trim().toUpperCase()); }
+          if (e.key === "Enter") { if (shown[active]) pick(shown[active].id); else if (q.trim()) pick(q.trim().toUpperCase()); }
           if (e.key === "Escape") setOpen(false);
         }} />
-      {open && (hits.length > 0 || err) && (
+      {open && (shown.length > 0 || err) && (
         <ul role="listbox" className="absolute z-30 mt-1 max-h-80 w-full overflow-auto rounded border border-line bg-panel2 shadow-lg">
           {err && <li className="px-2 py-1.5 text-xs text-bad">{err}</li>}
-          {hits.map((h, i) => (
+          {shown.map((h, i) => (
             <li key={h.id} role="option" aria-selected={i === active} onMouseDown={() => pick(h.id)}
               className={`flex cursor-pointer items-center gap-2 px-2 py-1.5 text-[12px] ${i === active ? "bg-accent/15" : "hover:bg-white/5"}`}>
               <span className="inline-block h-2 w-2 rounded-full" style={{ background: TYPE_COLORS[h.type] ?? "#888" }} />

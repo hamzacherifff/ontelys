@@ -63,22 +63,21 @@ export interface ApiState<T> {
 export function useApi<T = unknown>(path: string | null): ApiState<T> {
   const [res, setRes] = useState<{ path: string; data: T } | null>(null);
   const [err, setErr] = useState<{ path: string; error: string } | null>(null);
-  const [loading, setLoading] = useState<boolean>(path !== null);
   const [tick, setTick] = useState(0);
+  // Loading is derived (no synchronous setState in the effect): a request key is "done" once settled.
+  const key = path === null ? null : `${tick}|${path}`;
+  const [doneKey, setDoneKey] = useState<string | null>(null);
   useEffect(() => {
-    if (path === null) {
-      setLoading(false);
-      return;
-    }
+    if (path === null) return;
     const ctl = new AbortController();
-    setLoading(true);
+    const k = `${tick}|${path}`;
     api<T>(path, { signal: ctl.signal })
       .then((d) => { setRes({ path, data: d }); setErr(null); })
       .catch((e: Error) => {
         if (e.name !== "AbortError") setErr({ path, error: e.message });
       })
       .finally(() => {
-        if (!ctl.signal.aborted) setLoading(false);
+        if (!ctl.signal.aborted) setDoneKey(k);
       });
     return () => ctl.abort();
   }, [path, tick]);
@@ -86,7 +85,7 @@ export function useApi<T = unknown>(path: string | null): ApiState<T> {
   return {
     data: res && res.path === path ? res.data : null,
     error: err && err.path === path ? err.error : null,
-    loading,
+    loading: key !== null && doneKey !== key,
     reload,
   };
 }

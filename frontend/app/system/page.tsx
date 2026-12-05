@@ -4,7 +4,7 @@ import { Async, Badge, DataTable, KV, Note, PageHeader, Panel, Stat } from "@/co
 import { API_URL, setToken, useApi, useToken } from "@/lib/api";
 import { dt, num } from "@/lib/format";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+ 
 type Any = any;
 
 export default function SystemPage() {

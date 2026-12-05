@@ -1,0 +1,43 @@
+# Local full stack: PostgreSQL + API + web. Host ports are configurable to avoid clashes:
+#   ONTELYS_WEB_PORT (default 3078), ONTELYS_API_PORT (default 8078), ONTELYS_DB_PORT (default 5433)
+# Usage: cp .env.example .env  &&  docker compose up --build
+name: ontelys
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ontelys
+      POSTGRES_USER: ontelys
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ontelys-local-only}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:${ONTELYS_DB_PORT:-5433}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ontelys -d ontelys"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: ./backend
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      ONTELYS_DATABASE_URL: postgresql+psycopg://ontelys:${POSTGRES_PASSWORD:-ontelys-local-only}@db:5432/ontelys
+      ONTELYS_CORS_ORIGINS: '["http://localhost:${ONTELYS_WEB_PORT:-3078}"]'
+      ONTELYS_OPERATOR_TOKEN: ${ONTELYS_OPERATOR_TOKEN:-}
+      ONTELYS_LLM_PROVIDER: ${ONTELYS_LLM_PROVIDER:-deterministic}
+      ONTELYS_ANTHROPIC_API_KEY: ${ONTELYS_ANTHROPIC_API_KEY:-}
+    volumes: [rawdata:/app/data/raw, artifacts:/app/artifacts]
+    ports: ["127.0.0.1:${ONTELYS_API_PORT:-8078}:8000"]
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:${ONTELYS_API_PORT:-8078}
+    depends_on: [api]
+    ports: ["127.0.0.1:${ONTELYS_WEB_PORT:-3078}:80"]
+
+volumes:
+  pgdata:
+  rawdata:
+  artifacts:

@@ -40,16 +40,19 @@ def cmd_init_db(_args) -> None:
     print("schema ready")
 
 
-def cmd_ingest(args) -> None:
+def cmd_ingest(args) -> list[str]:
+    """Run all pipelines; returns the names of pipelines that failed."""
     from ontelys.pipelines.engine import run_all
 
-    for r in run_all(trigger="manual", force=args.force):
+    results = run_all(trigger="manual", force=args.force)
+    for r in results:
         print(
             f"{r['pipeline']:<22} {r['status']:<8} read={r.get('rows_read', 0):>7} "
             f"written={r.get('rows_written', 0):>7} rejected={r.get('rows_rejected', 0):>4} "
             f"dedup={r.get('rows_deduplicated', 0):>4} imputed={r.get('rows_imputed', 0):>4} "
             f"{r.get('error') or ''}"
         )
+    return [r["pipeline"] for r in results if r["status"] in ("failed", "blocked")]
 
 
 def cmd_train(_args) -> None:
@@ -66,7 +69,9 @@ def cmd_bootstrap(args) -> None:
     if args.regenerate or not (s.data_dir / "MANIFEST.json").exists():
         cmd_generate(args)
     cmd_init_db(args)
-    cmd_ingest(args)
+    failed = cmd_ingest(args)
+    if failed:
+        raise SystemExit(f"bootstrap aborted: pipelines failed: {', '.join(failed)} (see pipeline run log)")
     if not args.skip_train:
         cmd_train(args)
     print(f"bootstrap finished in {time.perf_counter() - t:.1f}s")

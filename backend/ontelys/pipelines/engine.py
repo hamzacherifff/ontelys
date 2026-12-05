@@ -181,7 +181,9 @@ def upsert(session: Session, table_name: str, key: tuple[str, ...], rows: list[d
     table: Table = Base.metadata.tables[table_name]
     dialect = session.get_bind().dialect.name
     ins = pg_insert if dialect == "postgresql" else sqlite_insert
-    chunk = max(1, 30000 // max(len(rows[0]), 1)) if dialect == "sqlite" else 5000
+    # Bound the bind-parameter count per statement: SQLite allows 32766, PostgreSQL 65535.
+    max_params = 30000 if dialect == "sqlite" else 60000
+    chunk = max(1, max_params // max(len(rows[0]), 1))
     for i in range(0, len(rows), chunk):
         part = rows[i : i + chunk]
         stmt = ins(table).values(part)

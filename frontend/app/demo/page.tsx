@@ -5,7 +5,7 @@ import { Async, Badge, Note, PageHeader, Panel, Stat } from "@/components/ui";
 import { useApi, useMutation } from "@/lib/api";
 import { money, num, pct } from "@/lib/format";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+ 
 type Any = any;
 
 /** A narrated end-to-end walkthrough. Every number below is fetched live from the API. */

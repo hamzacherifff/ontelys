@@ -8,7 +8,7 @@ import { Async, Badge, DataTable, ErrorBox, Field, KV, Loading, Note, PageHeader
 import { useApi, useMutation, useToken } from "@/lib/api";
 import { dt, money, num, pct } from "@/lib/format";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+ 
 type Any = any;
 
 export default function OptimizationPage() {

@@ -6,7 +6,7 @@ import { useApi, useMutation, useToken } from "@/lib/api";
 import { dt, num, pct } from "@/lib/format";
 
 interface MV { id: number; model_name: string; version: number; algorithm: string; created_at: string; metrics: Record<string, unknown>; baselines: Record<string, unknown>; data_window: Record<string, unknown>; data_fingerprint: string; is_active: number; training_seconds: number }
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+ 
 type Any = any;
 
 export default function ModelsPage() {
