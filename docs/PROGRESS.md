@@ -17,7 +17,8 @@ Status as of **2026-12-05**. "Verified" means executed and observed, not assumed
 | Front end: 15 routes incl. guided demo, error boundary, API-unreachable handling | done | Playwright smoke (17 tests) |
 | Alembic migrations (+ stamping of pre-migration databases) | done | `test_migrations.py`; Docker run |
 | Docker Compose (PostgreSQL, API, nginx web) | done | stack started and tested locally |
-| CI workflow, scheduled ingestion workflow | written | YAML validated locally; **not yet run on GitHub** (no repository yet) |
+| CI workflow | done | GitHub Actions run 47489290685: all 5 jobs green (backend, PostgreSQL, slow evaluation, frontend, Playwright e2e) |
+| Scheduled ingestion workflow | written | skipped until a deployed API URL and token are configured |
 | Documentation: README, LEARN, PROJECT_MAP, ADRs, screenshots | done | — |
 
 ## Verification log (2026-12-05)
@@ -53,10 +54,11 @@ Status as of **2026-12-05**. "Verified" means executed and observed, not assumed
 * The deterministic assistant only understands a fixed set of question shapes; the Claude provider
   is implemented but was not exercised in this verification run (no API key used; no cost incurred).
 * DuckDB was listed in the original stack but was not needed; the unused dependency was removed.
-* Not deployed publicly yet; CI has not yet run on GitHub.
+* Not deployed publicly yet.
 
 ## Next steps
 
-1. Create the GitHub repository and push (requires the owner's approval), then confirm CI is green.
+1. ~~Create the GitHub repository and confirm CI is green~~ — done 2026-12-05 (the first run failed on
+   import ordering and a uv cache lock held by the background API; both fixed).
 2. Deploy on free tiers following ADR 0006, measure memory at bootstrap, verify the public URL.
 3. Roadmap items in the README.
