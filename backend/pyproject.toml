@@ -44,6 +44,9 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 ignore = ["S101", "S311", "B008", "E501"]  # E501: line length is enforced by `ruff format`
 
+[tool.ruff.lint.isort]
+known-first-party = ["ontelys"]
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
 
