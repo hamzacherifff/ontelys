@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from pathlib import Path
 
 from ontelys.core.config import get_settings
 
@@ -18,9 +19,24 @@ def cmd_generate(args) -> None:
 
 
 def cmd_init_db(_args) -> None:
-    from ontelys.pipelines.engine import create_schema
+    """Bring the schema to the latest Alembic revision.
 
-    create_schema()
+    A database created earlier with ``metadata.create_all`` (no ``alembic_version`` table) is stamped
+    at head instead of migrated, so re-running bootstrap on an old demo database stays safe."""
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import inspect
+
+    from ontelys.core.db import get_engine
+
+    backend = Path(__file__).resolve().parents[1]
+    cfg = Config(str(backend / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend / "migrations"))
+    tables = set(inspect(get_engine()).get_table_names())
+    if tables and "alembic_version" not in tables:
+        command.stamp(cfg, "head")
+    else:
+        command.upgrade(cfg, "head")
     print("schema ready")
 
 
