@@ -26,4 +26,16 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=180s \
   CMD python -c "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"PORT\"]}/api/health', timeout=4)"
 # Bootstrap is idempotent: generates synthetic data if absent, migrates, ingests, trains, then serves.
-CMD ["sh", "-c", "python -m ontelys.cli bootstrap && exec uvicorn ontelys.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers"]
+# Set ONTELYS_BOOTSTRAP_ON_START=false to serve an already prepared database.
+CMD ["sh", "-c", "if [ \"$ONTELYS_BOOTSTRAP_ON_START\" != false ]; then python -m ontelys.cli bootstrap || exit 1; fi; exec uvicorn ontelys.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers"]
+
+# ---------------------------------------------------------------------------------------------------
+# Self-contained public demo (default target; docker compose uses `target: runtime`).
+# The synthetic world is generated, ingested and the models trained at BUILD time into a SQLite file,
+# so the container starts in seconds and stays under small free-tier memory limits (bootstrap peaks
+# at ~465 MiB; serving needs far less). The data is synthetic and deterministic (seed 42); anything
+# written at runtime (simulation runs, decisions) is lost when the container restarts.
+FROM runtime AS demo
+ENV ONTELYS_DATABASE_URL=sqlite:////app/demo/ontelys.db
+RUN mkdir -p /app/demo && python -m ontelys.cli bootstrap && rm -f /app/demo/ontelys.db-wal /app/demo/ontelys.db-shm
+ENV ONTELYS_BOOTSTRAP_ON_START=false

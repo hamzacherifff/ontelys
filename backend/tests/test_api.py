@@ -159,6 +159,29 @@ def test_forwarded_for_ignored_unless_trusted(client, monkeypatch):
     assert 429 in codes, "spoofed X-Forwarded-For must not bypass the limiter by default"
 
 
+def test_trusted_proxy_uses_the_address_the_proxy_appended(client, monkeypatch):
+    from ontelys.core.config import get_settings
+    from ontelys.core.security import limiter
+
+    limiter.reset()
+    monkeypatch.setattr(get_settings(), "trust_proxy_headers", True)
+    monkeypatch.setattr(get_settings(), "rate_limit_per_minute", 2)
+    # Same real client (appended by the proxy), different spoofed left-most values: still limited.
+    spoofed = [
+        client.get("/api/sources", headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.7"}).status_code
+        for i in range(4)
+    ]
+    limiter.reset()
+    # Distinct real clients each get their own budget.
+    distinct = [
+        client.get("/api/sources", headers={"X-Forwarded-For": f"198.51.100.{i}"}).status_code
+        for i in range(4)
+    ]
+    limiter.reset()
+    assert 429 in spoofed, "left-most X-Forwarded-For values are client-controlled"
+    assert distinct == [200, 200, 200, 200]
+
+
 def test_unhandled_errors_do_not_leak_details(client, monkeypatch):
     from ontelys.api import routes_data
 
@@ -179,3 +202,12 @@ def test_unhandled_errors_do_not_leak_details(client, monkeypatch):
     with TestClient(app, raise_server_exceptions=False) as c:
         r = c.get("/api/_boom")
     assert r.status_code == 500 and "secret" not in r.text
+
+
+def test_simulation_run_cap_is_enforced(client, monkeypatch):
+    from ontelys.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "max_simulation_runs", 100)
+    r = client.post("/api/simulate", json={"n_runs": 200, "horizon_days": 7, "mitigate": False})
+    assert r.status_code == 422 and "at most 100" in r.json()["detail"]
+    assert client.get("/api/system").json()["max_simulation_runs"] == 100

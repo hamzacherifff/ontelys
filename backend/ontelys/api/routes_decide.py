@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from ontelys.core.analytics import as_of, q
+from ontelys.core.config import get_settings
 from ontelys.core.db import session_scope
 from ontelys.core.models import Decision, OptimizationRun, SimulationRun
 from ontelys.core.security import Principal, assistant_rate_limit, audit, current_principal, require_operator
@@ -248,6 +249,9 @@ def simulate(body: dict[str, Any]) -> dict[str, Any]:
 
     mitigate = bool(body.pop("mitigate", True))
     params = SimulationParams.model_validate(body)
+    cap = get_settings().max_simulation_runs
+    if params.n_runs > cap:
+        raise HTTPException(422, f"this instance allows at most {cap} simulation runs per request")
     key = {**params.model_dump(), "mitigate": mitigate}
     h, hit = _cached(SimulationRun, "simulation", key)
     if hit:

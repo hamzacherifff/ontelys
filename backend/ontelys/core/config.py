@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     assistant_rate_limit_per_minute: int = 20
     # Only honour X-Forwarded-For when the app sits behind a proxy you control (PaaS load balancer).
     trust_proxy_headers: bool = False
+    # Upper bound on Monte Carlo runs per request. Memory grows with runs; a 512 MB free instance
+    # serves 400 runs with mitigation at a measured peak of ~475 MiB, so the public demo sets 400.
+    max_simulation_runs: int = 3000
 
     # Assistant / LLM provider
     llm_provider: str = "deterministic"  # deterministic | anthropic

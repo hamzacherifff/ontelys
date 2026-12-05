@@ -452,6 +452,7 @@ def system(p: Principal = Depends(current_principal)) -> dict[str, Any]:
         "active_models": _records(models),
         "assistant": provider_status(),
         "write_actions_enabled": s.operator_token is not None,
+        "max_simulation_runs": s.max_simulation_runs,
         "role": p.role,
         "scheduler": {"enabled": s.scheduler_enabled, "interval_minutes": s.scheduler_interval_minutes},
         "dataset": json.loads(manifest_path.read_text()) if manifest_path.exists() else None,

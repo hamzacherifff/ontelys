@@ -18,7 +18,7 @@ services:
       retries: 20
 
   api:
-    build: ./backend
+    build: { context: ./backend, target: runtime }
     depends_on: { db: { condition: service_healthy } }
     environment:
       ONTELYS_DATABASE_URL: postgresql+psycopg://ontelys:${POSTGRES_PASSWORD:-ontelys-local-only}@db:5432/ontelys

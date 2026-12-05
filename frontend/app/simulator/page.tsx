@@ -40,6 +40,8 @@ function Simulator() {
   }, [params]);
   const [sc, setSc] = useState<Scenario>(initial);
   const [runs, setRuns] = useState(400);
+  // The public instance caps runs to fit its memory; the API reports the limit.
+  const maxRuns = useApi<{ max_simulation_runs?: number }>("/system").data?.max_simulation_runs ?? 1000;
   const [horizon, setHorizon] = useState(28);
   const [seed, setSeed] = useState(2026);
   const [dual, setDual] = useState(true);
@@ -75,7 +77,7 @@ function Simulator() {
           <Panel title="Scenario"><ScenarioForm value={sc} onChange={setSc} /></Panel>
           <Panel title="Simulation settings">
             <div className="grid grid-cols-3 gap-2">
-              <Field label="Runs"><select className="input" value={runs} onChange={(e) => setRuns(Number(e.target.value))}>{[100, 200, 400, 1000].map((n) => <option key={n}>{n}</option>)}</select></Field>
+              <Field label="Runs"><select className="input" value={runs} onChange={(e) => setRuns(Number(e.target.value))}>{[100, 200, 400, 1000].filter((n) => n <= maxRuns).map((n) => <option key={n}>{n}</option>)}</select></Field>
               <Field label="Horizon (d)"><select className="input" value={horizon} onChange={(e) => setHorizon(Number(e.target.value))}>{[14, 28, 42, 56].map((n) => <option key={n}>{n}</option>)}</select></Field>
               <Field label="Seed"><input className="input num" type="number" min={0} value={seed} onChange={(e) => setSeed(Math.max(0, Number(e.target.value) || 0))} /></Field>
             </div>

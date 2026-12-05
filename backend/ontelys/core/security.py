@@ -82,10 +82,13 @@ limiter = RateLimiter()
 
 
 def client_key(request: Request) -> str:
-    # Behind a trusted proxy the first X-Forwarded-For hop is the client. Only the first value is used.
-    # Otherwise the header is client-controlled and would let anyone dodge the rate limit.
+    # Behind ONE trusted proxy (e.g. a PaaS load balancer), that proxy *appends* the address it saw,
+    # so the right-most X-Forwarded-For value is the real client. Earlier values are whatever the
+    # client sent and must never be trusted (they would let anyone dodge the rate limit).
+    # Without a trusted proxy the header is ignored entirely.
     fwd = request.headers.get("x-forwarded-for") if get_settings().trust_proxy_headers else None
-    return (fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown"))[:64]
+    last = fwd.split(",")[-1].strip() if fwd else ""
+    return (last or (request.client.host if request.client else "unknown"))[:64]
 
 
 def assistant_rate_limit(request: Request) -> None:

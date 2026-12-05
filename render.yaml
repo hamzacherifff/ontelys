@@ -1,0 +1,22 @@
+# Render Blueprint for the public demo API (free plan, no database service needed).
+# The image's default target bakes the synthetic world and trained models into SQLite at build
+# time (see backend/Dockerfile, stage "demo"), so the instance starts in seconds after sleeping.
+# No operator token is set: the public demo is read-only (pipelines, retraining, approvals disabled).
+services:
+  - type: web
+    name: ontelys-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    envVars:
+      - key: ONTELYS_ENV
+        value: demo
+      - key: ONTELYS_TRUST_PROXY_HEADERS  # Render's load balancer appends the client address
+        value: "true"
+      - key: ONTELYS_MAX_SIMULATION_RUNS  # fits the 512 MB instance (measured peak ~475 MiB at 400)
+        value: "400"
+      - key: ONTELYS_CORS_ORIGINS        # the Vercel domain of the web app
+        value: '["https://ontelys.vercel.app"]'
