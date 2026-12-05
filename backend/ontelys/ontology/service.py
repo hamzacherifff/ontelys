@@ -303,7 +303,7 @@ def get_events(entity_id: str, limit: int = 40) -> list[dict[str, Any]]:
         )
     for r in _records(
         q(
-            "SELECT id, title, status, created_at FROM decisions WHERE payload LIKE :p "
+            "SELECT id, title, status, created_at FROM decisions WHERE CAST(payload AS TEXT) LIKE :p "
             "ORDER BY id DESC LIMIT 10",
             p=f"%{entity_id}%",
         )

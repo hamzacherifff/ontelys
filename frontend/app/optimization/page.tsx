@@ -20,7 +20,7 @@ function Optimization() {
   const [tab, setTab] = useState<"redistribution" | "allocation">(params.get("tab") === "allocation" ? "allocation" : "redistribution");
   const sup = params.get("supplier");
   const wh = params.get("warehouse");
-  const runs = useApi<{ id: number; kind: string; created_at: string; status: string; objective: number | null; params: string }[]>("/optimize/runs");
+  const runs = useApi<{ id: number; kind: string; created_at: string; status: string; objective: number | null; params: unknown }[]>("/optimize/runs");
   return (
     <>
       <PageHeader title="Optimization workspace"
@@ -32,7 +32,7 @@ function Optimization() {
           { key: "id", label: "#", align: "right" }, { key: "kind", label: "Kind" },
           { key: "status", label: "Status", render: (x) => <Badge tone={statusTone(x.status)}>{x.status}</Badge> },
           { key: "objective", label: "Objective", align: "right", render: (x) => money(x.objective) },
-          { key: "params", label: "Parameters", render: (x) => <span className="mono text-[11px] text-muted">{String(x.params).slice(0, 140)}</span> },
+          { key: "params", label: "Parameters", render: (x) => <span className="mono text-[11px] text-muted">{paramSummary(x.params)}</span> },
           { key: "created_at", label: "At", render: (x) => <span className="num text-muted">{dt(x.created_at)}</span> },
         ]} />}</Async>
       </Panel>
@@ -217,4 +217,17 @@ function Allocation({ supplier, onDone }: { supplier: string | null; onDone: () 
       </div>
     </div>
   );
+}
+
+/** Compact "key=value" summary of solver parameters (JSON may arrive as an object or a string, depending on the database). */
+function paramSummary(raw: unknown): string {
+  let p: unknown = raw;
+  if (typeof raw === "string") { try { p = JSON.parse(raw); } catch { return raw.slice(0, 140); } }
+  if (!p || typeof p !== "object") return "";
+  const parts = Object.entries(p as Record<string, unknown>)
+    .filter(([, v]) => v !== null && (typeof v !== "object" || (Array.isArray(v) && v.length > 0)))
+    .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(",") : String(v)}`);
+  const sc = (p as { scenario?: { name?: string } }).scenario;
+  if (sc?.name && sc.name !== "baseline") parts.push(`scenario=${sc.name}`);
+  return parts.join(" · ").slice(0, 160);
 }

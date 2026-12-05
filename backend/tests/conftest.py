@@ -20,7 +20,10 @@ def world(tmp_path_factory: pytest.TempPathFactory) -> dict:
     root: Path = tmp_path_factory.mktemp("ontelys")
     os.environ.update(
         {
-            "ONTELYS_DATABASE_URL": f"sqlite:///{(root / 'test.db').as_posix()}",
+            # ONTELYS_TEST_DATABASE_URL runs the whole suite on another engine (CI uses an empty
+            # PostgreSQL database); default is a throwaway SQLite file.
+            "ONTELYS_DATABASE_URL": os.environ.get("ONTELYS_TEST_DATABASE_URL")
+            or f"sqlite:///{(root / 'test.db').as_posix()}",
             "ONTELYS_DATA_DIR": str(root / "raw"),
             "ONTELYS_ARTIFACTS_DIR": str(root / "artifacts"),
             "ONTELYS_DATASET_SCALE": "small",
