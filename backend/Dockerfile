@@ -1,6 +1,10 @@
 # ONTELYS API — FastAPI + analytics stack. Multi-stage: dependencies are resolved from uv.lock.
 FROM python:3.12-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv
+# One thread per numeric library: OpenMP (LightGBM) and BLAS otherwise size their pools from the
+# host's core count, not the container's CPU quota. On Render's builder that oversubscription stalled
+# model training for 2 h; on a <1 CPU free instance it only adds contention.
+ENV OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 # libgomp1: OpenMP runtime required by LightGBM
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
@@ -37,5 +41,5 @@ CMD ["sh", "-c", "if [ \"$ONTELYS_BOOTSTRAP_ON_START\" != false ]; then python -
 # written at runtime (simulation runs, decisions) is lost when the container restarts.
 FROM runtime AS demo
 ENV ONTELYS_DATABASE_URL=sqlite:////app/demo/ontelys.db
-RUN mkdir -p /app/demo && python -m ontelys.cli bootstrap && rm -f /app/demo/ontelys.db-wal /app/demo/ontelys.db-shm
+RUN mkdir -p /app/demo && timeout 1800 python -m ontelys.cli bootstrap && rm -f /app/demo/ontelys.db-wal /app/demo/ontelys.db-shm
 ENV ONTELYS_BOOTSTRAP_ON_START=false
