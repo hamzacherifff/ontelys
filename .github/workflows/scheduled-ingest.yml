@@ -1,0 +1,27 @@
+# Free-tier friendly scheduler: instead of an always-on worker, GitHub Actions calls the deployed
+# API's ingestion endpoint. Configure repository variable ONTELYS_API_URL and secret
+# ONTELYS_OPERATOR_TOKEN; without them the job is skipped.
+name: Scheduled ingestion
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ingest:
+    if: vars.ONTELYS_API_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger incremental ingestion
+        env:
+          API: ${{ vars.ONTELYS_API_URL }}
+          TOKEN: ${{ secrets.ONTELYS_OPERATOR_TOKEN }}
+        run: |
+          # wake a sleeping free-tier instance first
+          for i in $(seq 1 12); do curl -fs "$API/api/health" > /dev/null && break; sleep 10; done
+          curl -fsS -X POST "$API/api/pipelines/run" -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" -d '{}' -o result.json
+          python3 -c "import json; r = json.load(open('result.json')); print(json.dumps(r)[:2000])"
