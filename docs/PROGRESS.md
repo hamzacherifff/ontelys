@@ -42,6 +42,8 @@ Status as of **2026-12-06**. "Verified" means executed and observed, not assumed
   identical results) and `MALLOC_ARENA_MAX=2`. Re-test of the rebuilt image under a 512 MB Docker
   limit (all pages' endpoints, both optimisers, three 400-run simulations, assistant): peak 380 MiB,
   no OOM kill.
+* After deploying commit ea46ec8 to Render: Playwright against https://ontelys.vercel.app, **17 passed**;
+  the API stayed healthy afterwards. CI on ea46ec8: all jobs green.
 
 ## Bugs found by verification (and fixed)
 
