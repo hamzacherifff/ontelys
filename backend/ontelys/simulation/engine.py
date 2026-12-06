@@ -38,6 +38,7 @@ from ontelys.optimization.state import PlanningState, Scenario, load_state
 
 GOODWILL_FRACTION = 0.25
 ALT_LEAD_PENALTY = 5.0
+_BLOCK = 50  # runs per block in the demand transform (memory bound, results unchanged)
 
 
 class SimulationParams(BaseModel):
@@ -90,7 +91,11 @@ def simulate(params: SimulationParams, st: PlanningState | None = None) -> dict[
     k = 1 / cv**2
     G = rng.gamma(k[None], 1 / k[None], size=(N, W, P))
     U_dem = rng.random((N, H, W, P))  # uniforms -> Poisson via inverse transform for CRN stability
-    demand = _poisson_inv(mu[None, None] * G[:, None], U_dem)  # (N, H, W, P)
+    # elementwise transform, done in blocks of runs (and in place) to bound peak memory
+    demand = U_dem
+    for a in range(0, N, _BLOCK):
+        demand[a : a + _BLOCK] = _poisson_inv(mu[None, None] * G[a : a + _BLOCK, None], U_dem[a : a + _BLOCK])
+    del U_dem  # (N, H, W, P) demand now lives in the same buffer
 
     # inbound pipeline
     wi = {w: i for i, w in enumerate(st.w_ids)}
@@ -134,18 +139,24 @@ def simulate(params: SimulationParams, st: PlanningState | None = None) -> dict[
     for r in inb.itertuples(index=False):
         if not r.cancelled and r.destination_id in wi and r.product_id in pj:
             pipeline_pos[:, wi[r.destination_id], pj[r.product_id]] += r.quantity
-    future = np.zeros((N, H + 1, W, P))  # bucket H = arrives after the horizon
-    U_ord = rng.random((N, H, W, P))
-    D_ord = 1.5 + rng.gamma(2.0, 2.0, size=(N, H, W, P))
+    # one arrivals ledger: scheduled inbound + mitigation transfers, then new orders (bucket H = after
+    # the horizon). Quantities are whole units, so merging the ledgers does not change any sum.
+    future = arrivals
+    del arrivals
     late_rate = 0.3
+    on_time = rng.random((N, H, W, P)) >= late_rate  # boolean right away: 1 byte per cell
+    extra_delay = rng.gamma(2.0, 2.0, size=(N, H, W, P))  # same draw order as before
+    extra_delay += 1.5
+    extra_delay[on_time] = 0.0  # the delay applies only to late orders
+    del on_time
     lost = np.zeros((N, W, P))
     served = np.zeros((N, W, P))
     holding = np.zeros(N)
     freight_cost = np.zeros(N)
     stockout_days = np.zeros((N, W, P))
     for t in range(H):
-        inv += arrivals[:, t] + future[:, t]
-        pipeline_pos -= arrivals[:, t] + future[:, t]
+        inv += future[:, t]
+        pipeline_pos -= future[:, t]
         inv = np.maximum(inv, 0)
         dem = demand[:, t]
         can = np.where(closed[t][None, :, None], 0.0, inv)
@@ -165,7 +176,7 @@ def simulate(params: SimulationParams, st: PlanningState | None = None) -> dict[
         place = need & can_order[None]
         if place.any():
             lt = np.where(alt_ok, alt_lead, lead)[None] + sc.transport_delay_days
-            lt = lt + np.where(U_ord[:, t] < late_rate, D_ord[:, t], 0.0)
+            lt = lt + extra_delay[:, t]
             arr_day = np.clip(t + np.round(lt).astype(int), t + 1, H)
             n_idx, w_idx, p_idx = np.nonzero(place)
             qty = order_q[w_idx, p_idx]

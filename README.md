@@ -201,16 +201,25 @@ ESLint, `tsc`, pip-audit and `npm audit --omit=dev` clean.
 
 ## Deployment
 
-Not yet deployed publicly. The intended free-tier layout (see [ADR 0006](docs/adr/0006-free-tier-deployment.md)):
-static front end on a static host, API container on a free container host, managed free PostgreSQL,
-and GitHub Actions as the scheduler (`.github/workflows/scheduled-ingest.yml`).
+**Live demo:** <https://ontelys.vercel.app> (API: <https://ontelys-api.onrender.com/api/docs>).
+
+* Front end: static export on Vercel (Hobby). API: the Docker image on Render's free tier, with the
+  synthetic world, pipelines and models **built into the image** as a SQLite file
+  (see [ADR 0006](docs/adr/0006-free-tier-deployment.md) for why not a managed PostgreSQL).
+* The public instance is **read-only** (no operator token): you can browse, simulate, optimise and ask
+  the assistant, but not run pipelines, retrain or approve decisions. Run history is reset whenever
+  the instance restarts.
+* Free instances sleep after ~15 minutes without traffic; the first request then takes ~15–50 s and
+  the UI shows a "waking up" message. Simulations are capped at 400 runs on this instance.
+* Models in the public image are trained single-threaded, so their metrics differ slightly from the
+  table above (e.g. delay ROC-AUC 0.694); the Model monitoring page shows the deployed values.
 
 ## Roadmap
 
 1. Serve the logistic-regression delay model (better on every metric) and keep LightGBM for explanations only.
 2. Inventory anomaly detector that beats the robust-z baseline on an unseen seed, or retire it.
 3. User accounts with roles instead of a single operator token; persistent rate limiting.
-4. Public deployment on free tiers with a nightly ingestion job.
+4. A writable public instance with persistent storage and a nightly ingestion job.
 5. Connectors for real public datasets (e.g. port congestion indices) behind the same pipeline specs.
 
 ## License
